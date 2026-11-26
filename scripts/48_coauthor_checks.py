@@ -1,0 +1,294 @@
+"""Controles op de ECA naar aanleiding van de co-auteurs (15 november 2026), hoofddefinitie.
+
+Alle varianten draaien op de hoofddefinitie van de ECA (SRI < -1, floodniveau
+norm.cdf(1) = 0,8413) met de nul C' van script 37, en schrijven per variant een
+csv met per locatie en periode obs, de verwachting en de p-waarde. VARIANT via
+de omgeving:
+
+  base     exact de toets van script 37 (zelfde seeds, zelfde drie passes), als
+           controle: moet results/2026-10-30_eca_cprime_strict/grid.csv reproduceren
+  window   U3, vraag C31: venster WINDOW weken (1, 2, 3, 6) in plaats van 4
+  season   U1, vraag C32: C' met seizoensstratificatie. Elke waargenomen start
+           wordt herplaatst binnen dezelfde kalendermaand (SEASON=month) of
+           hetzelfde seizoen (SEASON=season, DJF/MAM/JJA/SON), binnen zijn laag
+  shift    U2, vraag C33: size van de toets onder onafhankelijkheid. De
+           floodreeks wordt circulair over k hele jaren verschoven ten opzichte
+           van de droogtereeks (duur, clustering en seizoen van de floods blijven,
+           de koppeling met de droogtes breekt), k = 1 tot 14, en C' wordt
+           toegepast. Aandeel p < 0,05 hoort rond 0,05 te liggen. NSIM=2000
+  edge     U6, vraag C26: de onvolledige weekbins aan de randen van de periodes
+           weggelaten (periode 1: 1 en 4 dagen, periode 2: 2 en 2 dagen)
+  pool     U5, vraag C27: de gammafit van de SRI per kalenderweek op week k-1,
+           k en k+1 samen (drie keer zoveel waarden per fit)
+  common   U4, vraag C44: drempels uit de volle 30 jaar (SRI-fit en
+           floodquantiel op 1995-2024) in plaats van per periode
+  marginal U1, vraag C38, copulakant (SRI -0,5, niveau 0,6915): het marginale
+           deel met een seizoensgelijke referentie. Deterministisch: aandeel
+           vierweekse vensters na een droogte met piek boven 0,6915, tegen alle
+           vensters en tegen vensters gewogen naar de maandverdeling van de
+           droogte-eindes
+
+Uitvoer: results/2026-11-26_coauthor_checks/<variant>[_<param>].csv en per run
+een manifest. Rooktest met LIMIT=2.
+
+  VARIANT=base uv run --frozen python scripts/48_coauthor_checks.py
+  VARIANT=window WINDOW=2 uv run --frozen python scripts/48_coauthor_checks.py
+"""
+import sys, os, json, re, ast, csv, time, hashlib, platform, warnings
+sys.path.insert(0, "src"); warnings.filterwarnings("ignore")
+import numpy as np, pandas as pd, xarray as xr
+from scipy.stats import norm, gamma
+from dtf.pipeline import (find_nearest_grid_point, river_runoff_time_location_mean,
+    river_runoff_time_location_maximum, SRI_calculate, transform_to_quantiles,
+    Intensity_calc, extract_events)
+
+DATA = "data/efas_v5_dis06_48_locations_1995_2024.nc"
+NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
+OUT = os.environ.get("OUT", "results/2026-11-26_coauthor_checks")
+VARIANT = os.environ.get("VARIANT", "base")
+WINDOW = int(os.environ.get("WINDOW", 4))
+SEASON = os.environ.get("SEASON", "month")
+SHIFTS = tuple(int(x) for x in os.environ.get("SHIFTS", ",".join(str(k) for k in range(1, 15))).split(","))
+NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
+LIMIT = int(os.environ.get("LIMIT", 0))
+ST, FQ = 1.0, float(norm.cdf(1.0))          # hoofddefinitie
+ST_COP, FQ_COP = 0.5, 0.6915                # copulakant, voor de variant marginal
+PERIODS = (("first", (0, 5479)), ("second", (5480, 10958)))
+FULL = (0, 10958)
+
+d = xr.open_dataset(DATA).set_index(point=["latitude", "longitude"])
+src = "\n".join("".join(c["source"]) for c in json.load(open(NB))["cells"])
+rivers = ast.literal_eval(re.search(r'rivers\s*=\s*(\[.*?\n\])', src, re.S).group(1))
+locs = [(r["river"], l["village"], l["latitude"], l["longitude"]) for r in rivers for l in r["locations"]]
+if LIMIT: locs = locs[:LIMIT]
+os.makedirs(OUT, exist_ok=True)
+tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": ""}.get(VARIANT, "")
+OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for blok in iter(lambda: f.read(1 << 20), b""):
+            h.update(blok)
+    return h.hexdigest()
+
+
+def sri_pooled(runoff):
+    """Als SRI_calculate, maar de gammafit per kalenderweek op week k-1, k, k+1 samen (53 bij 52)."""
+    wk = runoff.valid_time.dt.isocalendar().week.values
+    wk = np.where(wk == 53, 52, wk)
+    vals = runoff["dis06"].values
+    out = np.full(len(vals), np.nan)
+    def wk_data(k):
+        k = 52 if k == 53 else (1 if k == 0 else k)
+        return vals[wk == k]
+    for k in range(len(vals)):
+        week = int(wk[k])
+        week_data = np.concatenate([wk_data(week - 1 if week > 1 else 52), wk_data(week),
+                                    wk_data(week + 1 if week < 52 else 1)])
+        week_data = week_data[np.isfinite(week_data)]; week_data = week_data[week_data > 0]
+        if len(week_data) < 5: continue
+        shape, loc, scale = gamma.fit(week_data, floc=0)
+        cdf = gamma.cdf(vals[k], a=shape, loc=loc, scale=scale)
+        out[k] = norm.ppf(np.clip(cdf, 1e-6, 1 - 1e-6))
+    return xr.DataArray(out, dims=runoff["dis06"].dims, coords=runoff["dis06"].coords)
+
+
+def chain(lat, lon, b, e, W):
+    """De keten tot en met de weekmaskers; varianten edge, pool en common grijpen hier in."""
+    nlon, nlat = find_nearest_grid_point(d, lon, lat)
+    mean_ = river_runoff_time_location_mean(d, nlon, nlat, b, e, "1W")
+    raw = d.isel(valid_time=slice(b, e)).sel(longitude=nlon, latitude=nlat)
+    wmax = river_runoff_time_location_maximum(d, nlon, nlat, b, e, "1W")
+    if VARIANT == "common":
+        mean_full = river_runoff_time_location_mean(d, nlon, nlat, FULL[0], FULL[1], "1W")
+        raw_full = d.isel(valid_time=slice(*FULL)).sel(longitude=nlon, latitude=nlat)
+        sri = SRI_calculate(mean_, reference=mean_full)
+        q = transform_to_quantiles(wmax, raw_full)
+    elif VARIANT == "pool":
+        sri = sri_pooled(mean_)
+        q = transform_to_quantiles(wmax, raw)
+    else:
+        sri = SRI_calculate(mean_)
+        q = transform_to_quantiles(wmax, raw)
+    if VARIANT == "edge":
+        ndays = raw["dis06"].resample(valid_time="1W").count().values
+        full = np.where(ndays == 7)[0]
+        i0, i1 = int(full[0]), int(full[-1]) + 1
+        sri = sri.isel(valid_time=slice(i0, i1)); q = q.isel(valid_time=slice(i0, i1))
+    weeks = sri.valid_time.values.astype("datetime64[ns]")
+    return sri, q, weeks
+
+
+def events(sri, q, weeks, st, fq, W):
+    inten = Intensity_calc(sri, q, st, fq)
+    fl = extract_events(inten["Flood_Intensity"], inten["SRI"], q, W)
+    dr = extract_events(inten["Drought_Intensity"] * -1, inten["SRI"] * -1, q, W)
+    isd = np.nan_to_num(sri.values < -st).astype(bool)
+    isf = (q.values > fq)
+    dend = np.searchsorted(weeks, np.asarray(dr["end_time"].values, dtype="datetime64[ns]"))
+    fst = np.searchsorted(weeks, np.asarray(fl["start_time"].values, dtype="datetime64[ns]"))
+    return isd, isf, dend, fst
+
+
+def count(dend, rf_sorted, W):
+    return int(np.count_nonzero(np.searchsorted(rf_sorted, dend + W, side="right")
+                                - np.searchsorted(rf_sorted, dend, side="right")))
+
+
+def sim_pass(dend, cand1, cand2, k1, k2, nsim, rng, obs, W, isd=None, prevf=None, startrule=False):
+    """Identiek aan script 36 en 37."""
+    sims = np.empty(nsim, dtype=int); hi = dend + W
+    for s in range(nsim):
+        parts = []
+        if k1: parts.append(rng.choice(cand1, size=k1, replace=False))
+        if k2: parts.append(rng.choice(cand2, size=k2, replace=False))
+        rf = np.sort(np.concatenate(parts)) if parts else np.empty(0, int)
+        sims[s] = np.count_nonzero(np.searchsorted(rf, hi, side="right") - np.searchsorted(rf, dend, side="right"))
+        if s == 0 and isd is not None:
+            if k1 and isd[parts[0]].any(): raise RuntimeError("zelfcontrole: laag-1-start op droogteweek")
+            if k2 and not isd[parts[-1]].all(): raise RuntimeError("zelfcontrole: laag-2-start niet op droogteweek")
+            if startrule and prevf is not None and prevf[rf].any(): raise RuntimeError("zelfcontrole: start met floodweek als voorganger")
+            if len(rf) != k1 + k2 or len(np.unique(rf)) != len(rf): raise RuntimeError("zelfcontrole: aantal of dubbele starts")
+    return float(np.mean(sims >= obs)), float(sims.mean())
+
+
+def sim_season(dend, fst, isd, candC1, candC2, groups, nsim, rng, obs, W):
+    """C' met stratificatie: elke start blijft in zijn laag en in zijn maand of seizoen.
+
+    groups: array met per week het groepsnummer (maand 1-12 of seizoen 0-3).
+    Geeft ook de melding terug voor groepen waar de kandidaten niet volstaan.
+    """
+    k2mask = isd[fst]
+    plan = []; notes = []
+    for layer, cand, starts in ((1, candC1, fst[~k2mask]), (2, candC2, fst[k2mask])):
+        cg = groups[cand]
+        for g in np.unique(groups[starts]):
+            k = int((groups[starts] == g).sum()); pool = cand[cg == g]
+            if k > len(pool):
+                notes.append(f"laag {layer} groep {g}: {k} starts, {len(pool)} kandidaten")
+                pool = cand  # terugval: hele laag
+            plan.append((pool, k))
+    sims = np.empty(nsim, dtype=int); hi = dend + W
+    for s in range(nsim):
+        rf = np.sort(np.concatenate([rng.choice(pool, size=k, replace=False) for pool, k in plan]))
+        sims[s] = np.count_nonzero(np.searchsorted(rf, hi, side="right") - np.searchsorted(rf, dend, side="right"))
+    return float(np.mean(sims >= obs)), float(sims.mean()), "; ".join(notes)
+
+
+def main():
+    t0 = time.time()
+    f = open(OUTCSV, "w", newline=""); w = csv.writer(f)
+    if VARIANT == "marginal":
+        w.writerow(["period", "river", "village", "n_droughts", "share_post", "share_all", "share_season_matched",
+                    "marginal_all", "marginal_season"])
+    elif VARIANT == "shift":
+        w.writerow(["period", "river", "village", "shift_years", "n_dr", "n_fl_starts", "obs", "pA", "expA", "pCp", "expCp", "note"])
+    else:
+        w.writerow(["variant", "param", "period", "river", "village", "n_dr", "n_fl_starts", "k_layer1", "k_layer2",
+                    "obs", "pA", "expA", "pCp", "expCp", "n_cand_Cp1", "n_cand_Cp2", "note", "seconds"])
+    W = WINDOW if VARIANT == "window" else 4
+    rows = 0
+    for pi, (pname, (b, e)) in enumerate(PERIODS):
+        for li, (river, village, lat, lon) in enumerate(locs):
+            t1 = time.time()
+            if VARIANT == "marginal":
+                sri, q, weeks = chain(lat, lon, b, e, 4)
+                isd, isf, dend, fst = events(sri, q, weeks, ST_COP, FQ_COP, 4)
+                qa = q.values; n = len(qa)
+                # piek in (t, t+4] boven het niveau, per venster t
+                peak = np.array([np.nanmax(qa[t + 1:t + 5]) if t + 1 < n else np.nan for t in range(n)])
+                ok = np.isfinite(peak)
+                exceed = (peak > FQ_COP)
+                post = dend[dend + 1 < n]
+                share_post = float(exceed[post].mean()) if len(post) else np.nan
+                share_all = float(exceed[ok].mean())
+                months = pd.DatetimeIndex(weeks).month.values
+                wmon = np.bincount(months[post], minlength=13)[1:] / max(len(post), 1)
+                share_m = np.array([exceed[ok & (months == m)].mean() if (ok & (months == m)).any() else np.nan for m in range(1, 13)])
+                share_season = float(np.nansum(wmon * share_m))
+                w.writerow([pname, river, village, len(post), round(share_post, 4), round(share_all, 4),
+                            round(share_season, 4), round(share_post - share_all, 4), round(share_post - share_season, 4)])
+                f.flush(); rows += 1; continue
+
+            sri, q, weeks = chain(lat, lon, b, e, W)
+            n = len(weeks)
+            if VARIANT == "shift":
+                isd, _, dend, _ = events(sri, q, weeks, ST, FQ, W)
+                for k in SHIFTS:
+                    sh = int(round(k * 365.25 / 7))
+                    q_sh = q.copy(data=np.roll(q.values, sh))
+                    _, isf, _, fst = events(sri, q_sh, weeks, ST, FQ, W)
+                    rng = np.random.default_rng([48, li, pi, 7, k])
+                    res = one_test(dend, fst, isd, isf, n, W, rng, obs_only=False)
+                    w.writerow([pname, river, village, k, len(dend), len(fst)] + res)
+                    f.flush(); rows += 1
+                continue
+
+            isd, isf, dend, fst = events(sri, q, weeks, ST, FQ, W)
+            obs_sorted = np.sort(fst); obs = count(dend, obs_sorted, W)
+            k2 = int(isd[fst].sum()); k1 = len(fst) - k2
+            tail_ok = np.zeros(n, bool); tail_ok[:max(0, n - W)] = True
+            prevf = np.concatenate([[False], isf[:-1]])
+            candA = np.where(tail_ok)[0]
+            candC1 = np.where(~isd & ~prevf & tail_ok)[0]; candC2 = np.where(isd & ~prevf & tail_ok)[0]
+            row = [VARIANT, {"window": W, "season": SEASON}.get(VARIANT, ""), pname, river, village,
+                   len(dend), len(fst), k1, k2, obs]
+            note = []
+            if len(dend) == 0 or len(fst) == 0: note.append("niet toetsbaar")
+            if k2 > len(candC2): note.append(f"laag 2 past niet ({k2} > {len(candC2)})")
+            if k1 > len(candC1): note.append(f"laag 1 past niet ({k1} > {len(candC1)})")
+            if note:
+                w.writerow(row + [""] * 4 + [len(candC1), len(candC2), "; ".join(note), round(time.time() - t1, 1)])
+                f.flush(); rows += 1; continue
+            if VARIANT == "base":
+                # zelfde randomstroom als script 37: seed, pass A, pass B', pass C'
+                rng = np.random.default_rng([46, li, int(ST * 100), int(FQ * 10000), pi])
+                candB1 = np.where(~isd & tail_ok)[0]; candB2 = np.where(isd & tail_ok)[0]
+                pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
+                sim_pass(dend, candB1, candB2, k1, k2, NSIM, rng, obs, W, isd=isd)
+                pC, eC = sim_pass(dend, candC1, candC2, k1, k2, NSIM, rng, obs, W, isd=isd, prevf=prevf, startrule=True)
+            elif VARIANT == "season":
+                rng = np.random.default_rng([48, li, pi, 5, 12 if SEASON == "month" else 4])
+                months = pd.DatetimeIndex(weeks).month.values
+                groups = months if SEASON == "month" else (months % 12) // 3
+                pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
+                pC, eC, msg = sim_season(dend, fst, isd, candC1, candC2, groups, NSIM, rng, obs, W)
+                if msg: note.append(msg)
+            else:
+                rng = np.random.default_rng([48, li, pi, {"window": 1, "edge": 2, "pool": 3, "common": 4}[VARIANT], W])
+                pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
+                pC, eC = sim_pass(dend, candC1, candC2, k1, k2, NSIM, rng, obs, W, isd=isd, prevf=prevf, startrule=True)
+            w.writerow(row + [round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), len(candC1), len(candC2),
+                              "; ".join(note) or "ok", round(time.time() - t1, 1)])
+            f.flush(); rows += 1
+            if rows % 24 == 0 or (li == len(locs) - 1 and pi == 1):
+                el = time.time() - t0
+                print(f"[{rows}] {VARIANT}{tag} {pname} {river} {village[:14]} pC'={pC:.4f} ({el/60:.1f} min)", flush=True)
+    f.close()
+    with open(f"{OUT}/manifest_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.yaml", "w") as fh:
+        fh.write(f"script: scripts/48_coauthor_checks.py\nvariant: {VARIANT}\nparam: {tag or '-'}\nwindow: {W}\n"
+                 f"nsim: {NSIM}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nrows: {rows}\n"
+                 f"run_minutes: {(time.time() - t0) / 60:.1f}\npython: {platform.python_version()}\n"
+                 f"inputs:\n  {DATA}: {sha256(DATA)}\n")
+    print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")
+
+
+def one_test(dend, fst, isd, isf, n, W, rng, obs_only=False):
+    """Een C'-toets (met A ernaast) voor gegeven events; gebruikt door de variant shift."""
+    obs = count(dend, np.sort(fst), W)
+    k2 = int(isd[fst].sum()); k1 = len(fst) - k2
+    tail_ok = np.zeros(n, bool); tail_ok[:max(0, n - W)] = True
+    prevf = np.concatenate([[False], isf[:-1]])
+    candA = np.where(tail_ok)[0]
+    candC1 = np.where(~isd & ~prevf & tail_ok)[0]; candC2 = np.where(isd & ~prevf & tail_ok)[0]
+    if len(dend) == 0 or len(fst) == 0 or k2 > len(candC2) or k1 > len(candC1):
+        return [obs, "", "", "", "", "niet toetsbaar"]
+    pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
+    pC, eC = sim_pass(dend, candC1, candC2, k1, k2, NSIM, rng, obs, W, isd=isd, prevf=prevf, startrule=True)
+    return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), "ok"]
+
+
+if __name__ == "__main__":
+    main()
