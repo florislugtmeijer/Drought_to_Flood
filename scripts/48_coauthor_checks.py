@@ -49,6 +49,8 @@ VARIANT = os.environ.get("VARIANT", "base")
 WINDOW = int(os.environ.get("WINDOW", 4))
 SEASON = os.environ.get("SEASON", "month")
 SHIFTS = tuple(int(x) for x in os.environ.get("SHIFTS", ",".join(str(k) for k in range(1, 15))).split(","))
+SHIFT_SEASON = os.environ.get("SHIFT_SEASON", "")   # month of season: C' met seizoensstratificatie in de variant shift
+TAG = os.environ.get("TAG", "")
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
 ST, FQ = 1.0, float(norm.cdf(1.0))          # hoofddefinitie
@@ -62,7 +64,7 @@ rivers = ast.literal_eval(re.search(r'rivers\s*=\s*(\[.*?\n\])', src, re.S).grou
 locs = [(r["river"], l["village"], l["latitude"], l["longitude"]) for r in rivers for l in r["locations"]]
 if LIMIT: locs = locs[:LIMIT]
 os.makedirs(OUT, exist_ok=True)
-tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": ""}.get(VARIANT, "")
+tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": f"_{SHIFT_SEASON}" if SHIFT_SEASON else ""}.get(VARIANT, "") + TAG
 OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
 
 
@@ -221,7 +223,11 @@ def main():
                     q_sh = q.copy(data=np.roll(q.values, sh))
                     _, isf, _, fst = events(sri, q_sh, weeks, ST, FQ, W)
                     rng = np.random.default_rng([48, li, pi, 7, k])
-                    res = one_test(dend, fst, isd, isf, n, W, rng, obs_only=False)
+                    groups = None
+                    if SHIFT_SEASON:
+                        months = pd.DatetimeIndex(weeks).month.values
+                        groups = months if SHIFT_SEASON == "month" else (months % 12) // 3
+                    res = one_test(dend, fst, isd, isf, n, W, rng, groups=groups)
                     w.writerow([pname, river, village, k, len(dend), len(fst)] + res)
                     f.flush(); rows += 1
                 continue
@@ -275,8 +281,9 @@ def main():
     print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")
 
 
-def one_test(dend, fst, isd, isf, n, W, rng, obs_only=False):
-    """Een C'-toets (met A ernaast) voor gegeven events; gebruikt door de variant shift."""
+def one_test(dend, fst, isd, isf, n, W, rng, groups=None):
+    """Een C'-toets (met A ernaast) voor gegeven events; gebruikt door de variant shift.
+    Met groups (maand of seizoen per week) is C' seizoensgestratificeerd, als in sim_season."""
     obs = count(dend, np.sort(fst), W)
     k2 = int(isd[fst].sum()); k1 = len(fst) - k2
     tail_ok = np.zeros(n, bool); tail_ok[:max(0, n - W)] = True
@@ -286,6 +293,9 @@ def one_test(dend, fst, isd, isf, n, W, rng, obs_only=False):
     if len(dend) == 0 or len(fst) == 0 or k2 > len(candC2) or k1 > len(candC1):
         return [obs, "", "", "", "", "niet toetsbaar"]
     pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
+    if groups is not None:
+        pC, eC, msg = sim_season(dend, fst, isd, candC1, candC2, groups, NSIM, rng, obs, W)
+        return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), msg or "ok"]
     pC, eC = sim_pass(dend, candC1, candC2, k1, k2, NSIM, rng, obs, W, isd=isd, prevf=prevf, startrule=True)
     return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), "ok"]
 
