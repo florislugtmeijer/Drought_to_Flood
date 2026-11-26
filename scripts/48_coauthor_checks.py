@@ -22,6 +22,12 @@ de omgeving:
            k en k+1 samen (drie keer zoveel waarden per fit)
   common   U4, vraag C44: drempels uit de volle 30 jaar (SRI-fit en
            floodquantiel op 1995-2024) in plaats van per periode
+  block    vervolg op shift: nul met runblokken. Elke waargenomen floodstart
+           neemt zijn eigen runlengte mee, blokken overlappen niet, laag naar de
+           startweek als bij C'. Antwoord op de size-overschrijding van C': de
+           gesimuleerde starts van C' mogen naast elkaar liggen, echte starts niet
+           (diagnose 26 november, results/.../spacing_diag.py). SHIFT_NULL=block
+           geeft de size-test van deze nul onder de jaarverschuiving
   marginal U1, vraag C38, copulakant (SRI -0,5, niveau 0,6915): het marginale
            deel met een seizoensgelijke referentie. Deterministisch: aandeel
            vierweekse vensters na een droogte met piek boven 0,6915, tegen alle
@@ -49,7 +55,8 @@ VARIANT = os.environ.get("VARIANT", "base")
 WINDOW = int(os.environ.get("WINDOW", 4))
 SEASON = os.environ.get("SEASON", "month")
 SHIFTS = tuple(int(x) for x in os.environ.get("SHIFTS", ",".join(str(k) for k in range(1, 15))).split(","))
-SHIFT_SEASON = os.environ.get("SHIFT_SEASON", "")   # month of season: C' met seizoensstratificatie in de variant shift
+SHIFT_SEASON = os.environ.get("SHIFT_SEASON", "")
+SHIFT_NULL = os.environ.get("SHIFT_NULL", "")       # block: runblok-nul in de variant shift   # month of season: C' met seizoensstratificatie in de variant shift
 TAG = os.environ.get("TAG", "")
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
@@ -64,7 +71,7 @@ rivers = ast.literal_eval(re.search(r'rivers\s*=\s*(\[.*?\n\])', src, re.S).grou
 locs = [(r["river"], l["village"], l["latitude"], l["longitude"]) for r in rivers for l in r["locations"]]
 if LIMIT: locs = locs[:LIMIT]
 os.makedirs(OUT, exist_ok=True)
-tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": f"_{SHIFT_SEASON}" if SHIFT_SEASON else ""}.get(VARIANT, "") + TAG
+tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + TAG
 OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
 
 
@@ -131,7 +138,8 @@ def events(sri, q, weeks, st, fq, W):
     isf = (q.values > fq)
     dend = np.searchsorted(weeks, np.asarray(dr["end_time"].values, dtype="datetime64[ns]"))
     fst = np.searchsorted(weeks, np.asarray(fl["start_time"].values, dtype="datetime64[ns]"))
-    return isd, isf, dend, fst
+    fend = np.searchsorted(weeks, np.asarray(fl["end_time"].values, dtype="datetime64[ns]"))
+    return isd, isf, dend, fst, fend - fst + 1
 
 
 def count(dend, rf_sorted, W):
@@ -179,6 +187,27 @@ def sim_season(dend, fst, isd, candC1, candC2, groups, nsim, rng, obs, W):
     return float(np.mean(sims >= obs)), float(sims.mean()), "; ".join(notes)
 
 
+def sim_block(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n):
+    """Runblok-nul: elke start krijgt zijn eigen runlengte, blokken overlappen niet,
+    laag (droogte- of niet-droogteweek) naar de startweek als bij C'. Plaatsing
+    sequentieel in willekeurige volgorde met verwerping; mislukte plaatsingen geteld."""
+    sims = np.empty(nsim, dtype=int); hi = dend + W; fails = 0
+    layer = [candC2 if isd[x] else candC1 for x in fst]
+    L = [int(r) for r in runs]
+    for s in range(nsim):
+        occ = np.zeros(n + 64, bool); chosen = []
+        for j in rng.permutation(len(fst)):
+            cand = layer[j]; Lj = L[j]; ok = False
+            for _ in range(300):
+                x = int(cand[rng.integers(len(cand))])
+                if not occ[x:x + Lj + 1].any():
+                    occ[x:x + Lj + 1] = True; chosen.append(x); ok = True; break
+            if not ok: fails += 1
+        rf = np.sort(np.array(chosen, dtype=int))
+        sims[s] = np.count_nonzero(np.searchsorted(rf, hi, side="right") - np.searchsorted(rf, dend, side="right"))
+    return float(np.mean(sims >= obs)), float(sims.mean()), fails
+
+
 def main():
     t0 = time.time()
     f = open(OUTCSV, "w", newline=""); w = csv.writer(f)
@@ -197,7 +226,7 @@ def main():
             t1 = time.time()
             if VARIANT == "marginal":
                 sri, q, weeks = chain(lat, lon, b, e, 4)
-                isd, isf, dend, fst = events(sri, q, weeks, ST_COP, FQ_COP, 4)
+                isd, isf, dend, fst, _ = events(sri, q, weeks, ST_COP, FQ_COP, 4)
                 qa = q.values; n = len(qa)
                 # piek in (t, t+4] boven het niveau, per venster t
                 peak = np.array([np.nanmax(qa[t + 1:t + 5]) if t + 1 < n else np.nan for t in range(n)])
@@ -217,22 +246,22 @@ def main():
             sri, q, weeks = chain(lat, lon, b, e, W)
             n = len(weeks)
             if VARIANT == "shift":
-                isd, _, dend, _ = events(sri, q, weeks, ST, FQ, W)
+                isd, _, dend, _, _ = events(sri, q, weeks, ST, FQ, W)
                 for k in SHIFTS:
                     sh = int(round(k * 365.25 / 7))
                     q_sh = q.copy(data=np.roll(q.values, sh))
-                    _, isf, _, fst = events(sri, q_sh, weeks, ST, FQ, W)
+                    _, isf, _, fst, runs = events(sri, q_sh, weeks, ST, FQ, W)
                     rng = np.random.default_rng([48, li, pi, 7, k])
                     groups = None
                     if SHIFT_SEASON:
                         months = pd.DatetimeIndex(weeks).month.values
                         groups = months if SHIFT_SEASON == "month" else (months % 12) // 3
-                    res = one_test(dend, fst, isd, isf, n, W, rng, groups=groups)
+                    res = one_test(dend, fst, isd, isf, n, W, rng, groups=groups, runs=runs if SHIFT_NULL == "block" else None)
                     w.writerow([pname, river, village, k, len(dend), len(fst)] + res)
                     f.flush(); rows += 1
                 continue
 
-            isd, isf, dend, fst = events(sri, q, weeks, ST, FQ, W)
+            isd, isf, dend, fst, runs = events(sri, q, weeks, ST, FQ, W)
             obs_sorted = np.sort(fst); obs = count(dend, obs_sorted, W)
             k2 = int(isd[fst].sum()); k1 = len(fst) - k2
             tail_ok = np.zeros(n, bool); tail_ok[:max(0, n - W)] = True
@@ -255,6 +284,11 @@ def main():
                 pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
                 sim_pass(dend, candB1, candB2, k1, k2, NSIM, rng, obs, W, isd=isd)
                 pC, eC = sim_pass(dend, candC1, candC2, k1, k2, NSIM, rng, obs, W, isd=isd, prevf=prevf, startrule=True)
+            elif VARIANT == "block":
+                rng = np.random.default_rng([48, li, pi, 9, W])
+                pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
+                pC, eC, fails = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+                if fails: note.append(f"{fails} mislukte plaatsingen")
             elif VARIANT == "season":
                 rng = np.random.default_rng([48, li, pi, 5, 12 if SEASON == "month" else 4])
                 months = pd.DatetimeIndex(weeks).month.values
@@ -281,7 +315,7 @@ def main():
     print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")
 
 
-def one_test(dend, fst, isd, isf, n, W, rng, groups=None):
+def one_test(dend, fst, isd, isf, n, W, rng, groups=None, runs=None):
     """Een C'-toets (met A ernaast) voor gegeven events; gebruikt door de variant shift.
     Met groups (maand of seizoen per week) is C' seizoensgestratificeerd, als in sim_season."""
     obs = count(dend, np.sort(fst), W)
@@ -293,6 +327,9 @@ def one_test(dend, fst, isd, isf, n, W, rng, groups=None):
     if len(dend) == 0 or len(fst) == 0 or k2 > len(candC2) or k1 > len(candC1):
         return [obs, "", "", "", "", "niet toetsbaar"]
     pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
+    if runs is not None:
+        pC, eC, fails = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+        return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), f"{fails} mislukte plaatsingen" if fails else "ok"]
     if groups is not None:
         pC, eC, msg = sim_season(dend, fst, isd, candC1, candC2, groups, NSIM, rng, obs, W)
         return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), msg or "ok"]
