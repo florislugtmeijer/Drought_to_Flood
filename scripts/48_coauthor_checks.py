@@ -60,7 +60,7 @@ SHIFT_NULL = os.environ.get("SHIFT_NULL", "")       # block: runblok-nul in de v
 TAG = os.environ.get("TAG", "")
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
-ST, FQ = 1.0, float(norm.cdf(1.0))          # hoofddefinitie
+ST = float(os.environ.get("ST", 1.0)); FQ = float(os.environ.get("FQ", norm.cdf(ST)))   # hoofddefinitie; ST=0.5 FQ=0.6915 voor de ruimere
 ST_COP, FQ_COP = 0.5, 0.6915                # copulakant, voor de variant marginal
 PERIODS = (("first", (0, 5479)), ("second", (5480, 10958)))
 FULL = (0, 10958)
@@ -71,7 +71,7 @@ rivers = ast.literal_eval(re.search(r'rivers\s*=\s*(\[.*?\n\])', src, re.S).grou
 locs = [(r["river"], l["village"], l["latitude"], l["longitude"]) for r in rivers for l in r["locations"]]
 if LIMIT: locs = locs[:LIMIT]
 os.makedirs(OUT, exist_ok=True)
-tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + TAG
+tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
 OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
 
 
