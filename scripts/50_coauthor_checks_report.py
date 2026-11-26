@@ -91,6 +91,19 @@ def main():
         per = s.groupby("shift_years").apply(lambda h: pd.Series({"sizeC": (h.pCp < 0.05).mean(), "sizeA": (h.pA < 0.05).mean(), "ratioC": h.obs.sum() / h.expCp.sum()}))
         L.append("\n| verschuiving (jaren) | size C′ | size A | ratio C′ |\n|---|---|---|---|")
         for k, r in per.iterrows(): L.append(f"| {k} | {r.sizeC:.3f} | {r.sizeA:.3f} | {r.ratioC:.3f} |")
+    parts = sorted(glob.glob(f"{OUT}/shift_month_*.csv"))
+    if parts:
+        s = pd.concat([pd.read_csv(x) for x in parts]); s = s[s.note.astype(str).str.startswith("ok") | (s.note.astype(str) == "ok")].copy()
+        s = s[s.pCp.notna()]; s["pCp"] = pd.to_numeric(s.pCp); s["pA"] = pd.to_numeric(s.pA)
+        L.append("\n### Dezelfde size-test met de seizoensgestratificeerde C′ (per kalendermaand)\n")
+        L.append(f"- {len(s)} toetsen; aandeel p < 0,05 onder gestratificeerd C′: **{(s.pCp < 0.05).mean():.3f}** (nominaal 0,05); "
+                 f"p < 0,01: {(s.pCp < 0.01).mean():.3f}; p < 0,10: {(s.pCp < 0.10).mean():.3f}")
+        L.append(f"- gepoolde ratio obs/exp over alle verschoven toetsen: {s.obs.sum() / s.expCp.sum():.3f} (onafhankelijkheid: 1)")
+        per = s.groupby("shift_years").apply(lambda h: pd.Series({"size": (h.pCp < 0.05).mean(), "ratio": h.obs.sum() / h.expCp.sum()}))
+        L.append("\n| verschuiving (jaren) | size gestratificeerd C′ | ratio |\n|---|---|---|")
+        for k, r in per.iterrows(): L.append(f"| {k} | {r['size']:.3f} | {r['ratio']:.3f} |")
+        fb = s[s.note.astype(str).str.contains("laag", na=False)]
+        L.append(f"\n- toetsen met terugval naar de hele laag (te weinig kandidaten in een maand): {len(fb)}")
     # marginal
     path = f"{OUT}/marginal.csv"
     if os.path.exists(path):
