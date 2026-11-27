@@ -34,6 +34,9 @@ de omgeving:
            vensters en tegen vensters gewogen naar de maandverdeling van de
            droogte-eindes
 
+SRI_METHOD=np (robuustheidscheck 27 november): de SRI niet-parametrisch per
+kalenderweek (Gringorten) in plaats van de gammafit; achtervoegsel _np.
+
 Uitvoer: results/2026-11-26_coauthor_checks/<variant>[_<param>].csv en per run
 een manifest. Rooktest met LIMIT=2.
 
@@ -43,7 +46,7 @@ een manifest. Rooktest met LIMIT=2.
 import sys, os, json, re, ast, csv, time, hashlib, platform, warnings
 sys.path.insert(0, "src"); warnings.filterwarnings("ignore")
 import numpy as np, pandas as pd, xarray as xr
-from scipy.stats import norm, gamma
+from scipy.stats import norm, gamma, rankdata
 from dtf.pipeline import (find_nearest_grid_point, river_runoff_time_location_mean,
     river_runoff_time_location_maximum, SRI_calculate, transform_to_quantiles,
     Intensity_calc, extract_events)
@@ -58,6 +61,7 @@ SHIFTS = tuple(int(x) for x in os.environ.get("SHIFTS", ",".join(str(k) for k in
 SHIFT_SEASON = os.environ.get("SHIFT_SEASON", "")
 SHIFT_NULL = os.environ.get("SHIFT_NULL", "")       # block: runblok-nul in de variant shift   # month of season: C' met seizoensstratificatie in de variant shift
 TAG = os.environ.get("TAG", "")
+SRI_METHOD = os.environ.get("SRI_METHOD", "gamma")   # np: niet-parametrische SRI (Gringorten per kalenderweek), robuustheidscheck 27 november
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
 ST = float(os.environ.get("ST", 1.0)); FQ = float(os.environ.get("FQ", norm.cdf(ST)))   # hoofddefinitie; ST=0.5 FQ=0.6915 voor de ruimere
@@ -72,6 +76,7 @@ locs = [(r["river"], l["village"], l["latitude"], l["longitude"]) for r in river
 if LIMIT: locs = locs[:LIMIT]
 os.makedirs(OUT, exist_ok=True)
 tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
+tag += "_np" if SRI_METHOD == "np" else ""
 OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
 
 
@@ -104,6 +109,21 @@ def sri_pooled(runoff):
     return xr.DataArray(out, dims=runoff["dis06"].dims, coords=runoff["dis06"].coords)
 
 
+def sri_nonparametric(runoff):
+    """Niet-parametrische SRI: per kalenderweek (53 bij 52) de Gringorten-plotpositie
+    (rang - 0,44) / (n + 0,12) van de weekafvoer, omgezet met de normale quantielfunctie.
+    Geen verdelingsaanname; het aandeel weken onder een drempel is dan per constructie
+    nominaal. Robuustheidscheck naast de gammafit van SRI_calculate (27 november 2026)."""
+    vals = runoff["dis06"].values.astype(float)
+    wk = runoff.valid_time.dt.isocalendar().week.values; wk = np.where(wk == 53, 52, wk)
+    out = np.full(len(vals), np.nan)
+    for k in np.unique(wk):
+        idx = np.where((wk == k) & np.isfinite(vals) & (vals > 0))[0]
+        if len(idx) < 5: continue
+        out[idx] = norm.ppf((rankdata(vals[idx]) - 0.44) / (len(idx) + 0.12))
+    return xr.DataArray(out, dims=runoff["dis06"].dims, coords=runoff["dis06"].coords)
+
+
 def chain(lat, lon, b, e, W):
     """De keten tot en met de weekmaskers; varianten edge, pool en common grijpen hier in."""
     nlon, nlat = find_nearest_grid_point(d, lon, lat)
@@ -119,7 +139,7 @@ def chain(lat, lon, b, e, W):
         sri = sri_pooled(mean_)
         q = transform_to_quantiles(wmax, raw)
     else:
-        sri = SRI_calculate(mean_)
+        sri = sri_nonparametric(mean_) if SRI_METHOD == "np" else SRI_calculate(mean_)
         q = transform_to_quantiles(wmax, raw)
     if VARIANT == "edge":
         ndays = raw["dis06"].resample(valid_time="1W").count().values
@@ -309,7 +329,7 @@ def main():
     f.close()
     with open(f"{OUT}/manifest_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.yaml", "w") as fh:
         fh.write(f"script: scripts/48_coauthor_checks.py\nvariant: {VARIANT}\nparam: {tag or '-'}\nwindow: {W}\n"
-                 f"nsim: {NSIM}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nrows: {rows}\n"
+                 f"nsim: {NSIM}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nrows: {rows}\n"
                  f"run_minutes: {(time.time() - t0) / 60:.1f}\npython: {platform.python_version()}\n"
                  f"inputs:\n  {DATA}: {sha256(DATA)}\n")
     print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")
