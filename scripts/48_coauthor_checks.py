@@ -61,6 +61,7 @@ SHIFTS = tuple(int(x) for x in os.environ.get("SHIFTS", ",".join(str(k) for k in
 SHIFT_SEASON = os.environ.get("SHIFT_SEASON", "")
 SHIFT_NULL = os.environ.get("SHIFT_NULL", "")       # block: runblok-nul in de variant shift   # month of season: C' met seizoensstratificatie in de variant shift
 TAG = os.environ.get("TAG", "")
+REF = os.environ.get("REF", "period")   # common: drempels uit de volle 30 jaar (als variant common) in elke andere variant, 1 december
 SRI_METHOD = os.environ.get("SRI_METHOD", "gamma")   # np: niet-parametrische SRI (Gringorten per kalenderweek), robuustheidscheck 27 november
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
@@ -76,7 +77,7 @@ locs = [(r["river"], l["village"], l["latitude"], l["longitude"]) for r in river
 if LIMIT: locs = locs[:LIMIT]
 os.makedirs(OUT, exist_ok=True)
 tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
-tag += "_np" if SRI_METHOD == "np" else ""
+tag += ("_common" if REF == "common" and VARIANT != "common" else "") + ("_np" if SRI_METHOD == "np" else "")
 OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
 
 
@@ -130,7 +131,7 @@ def chain(lat, lon, b, e, W):
     mean_ = river_runoff_time_location_mean(d, nlon, nlat, b, e, "1W")
     raw = d.isel(valid_time=slice(b, e)).sel(longitude=nlon, latitude=nlat)
     wmax = river_runoff_time_location_maximum(d, nlon, nlat, b, e, "1W")
-    if VARIANT == "common":
+    if VARIANT == "common" or REF == "common":
         mean_full = river_runoff_time_location_mean(d, nlon, nlat, FULL[0], FULL[1], "1W")
         raw_full = d.isel(valid_time=slice(*FULL)).sel(longitude=nlon, latitude=nlat)
         sri = SRI_calculate(mean_, reference=mean_full)
@@ -329,7 +330,7 @@ def main():
     f.close()
     with open(f"{OUT}/manifest_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.yaml", "w") as fh:
         fh.write(f"script: scripts/48_coauthor_checks.py\nvariant: {VARIANT}\nparam: {tag or '-'}\nwindow: {W}\n"
-                 f"nsim: {NSIM}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nrows: {rows}\n"
+                 f"nsim: {NSIM}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nreference: {REF}\nrows: {rows}\n"
                  f"run_minutes: {(time.time() - t0) / 60:.1f}\npython: {platform.python_version()}\n"
                  f"inputs:\n  {DATA}: {sha256(DATA)}\n")
     print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")
