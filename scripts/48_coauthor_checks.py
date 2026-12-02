@@ -27,7 +27,9 @@ de omgeving:
            startweek als bij C'. Antwoord op de size-overschrijding van C': de
            gesimuleerde starts van C' mogen naast elkaar liggen, echte starts niet
            (diagnose 26 november, results/.../spacing_diag.py). SHIFT_NULL=block
-           geeft de size-test van deze nul onder de jaarverschuiving
+           geeft de size-test van deze nul onder de jaarverschuiving. Sinds 2
+           december: exacte plaatsing (geen weggelaten blokken), kolommen pCp_lo
+           en pCp_two (tweezijdig) en de simulatieverdelingen in sims_block*.npz
   marginal U1, vraag C38, copulakant (SRI -0,5, niveau 0,6915): het marginale
            deel met een seizoensgelijke referentie. Deterministisch: aandeel
            vierweekse vensters na een droogte met piek boven 0,6915, tegen alle
@@ -211,22 +213,50 @@ def sim_season(dend, fst, isd, candC1, candC2, groups, nsim, rng, obs, W):
 def sim_block(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n):
     """Runblok-nul: elke start krijgt zijn eigen runlengte, blokken overlappen niet,
     laag (droogte- of niet-droogteweek) naar de startweek als bij C'. Plaatsing
-    sequentieel in willekeurige volgorde met verwerping; mislukte plaatsingen geteld."""
-    sims = np.empty(nsim, dtype=int); hi = dend + W; fails = 0
+    sequentieel in willekeurige volgorde.
+
+    Reparatie 2 december 2026 (voorwaarde bij besluit 1): tot dan werd een blok na
+    300 mislukte willekeurige pogingen weggelaten, waardoor een simulatie minder
+    starts had dan de waarneming (bij SRI -0,5 in elke cel, mediaan 0,3 blokken per
+    simulatie, maximaal 5). Nu: eerst 30 willekeurige pogingen, daarna de exacte
+    verzameling vrije posities (cumulatieve som van de bezetting); is die leeg, dan
+    begint de hele simulatie opnieuw. Elke simulatie telt daardoor precies zoveel
+    starts als de waarneming. Teruggegeven: p (bovenstaart), verwachting, aantal
+    herstarts en de volledige simulatieverdeling (voor de tweezijdige toets)."""
+    sims = np.empty(nsim, dtype=int); hi = dend + W; restarts = 0
     layer = [candC2 if isd[x] else candC1 for x in fst]
     L = [int(r) for r in runs]
-    for s in range(nsim):
-        occ = np.zeros(n + 64, bool); chosen = []
+    s = 0
+    while s < nsim:
+        occ = np.zeros(n + 64, bool); chosen = []; complete = True
         for j in rng.permutation(len(fst)):
             cand = layer[j]; Lj = L[j]; ok = False
-            for _ in range(300):
+            for _ in range(30):
                 x = int(cand[rng.integers(len(cand))])
                 if not occ[x:x + Lj + 1].any():
-                    occ[x:x + Lj + 1] = True; chosen.append(x); ok = True; break
-            if not ok: fails += 1
+                    ok = True; break
+            if not ok:
+                c = np.concatenate([[0], np.cumsum(occ)])
+                feas = cand[c[cand + Lj + 1] - c[cand] == 0]
+                if len(feas) == 0:
+                    complete = False; break
+                x = int(feas[rng.integers(len(feas))])
+            occ[x:x + Lj + 1] = True; chosen.append(x)
+        if not complete:
+            restarts += 1
+            if restarts > 50 * nsim: raise RuntimeError("runblok-nul: te veel herstarts")
+            continue
         rf = np.sort(np.array(chosen, dtype=int))
+        if len(rf) != len(fst): raise RuntimeError("zelfcontrole: aantal blokken")
         sims[s] = np.count_nonzero(np.searchsorted(rf, hi, side="right") - np.searchsorted(rf, dend, side="right"))
-    return float(np.mean(sims >= obs)), float(sims.mean()), fails
+        s += 1
+    return float(np.mean(sims >= obs)), float(sims.mean()), restarts, sims
+
+
+def two_sided(sims, obs):
+    """p onder (sims <= obs) en tweezijdig als 2 * min(p_boven, p_onder), begrensd op 1."""
+    lo = float(np.mean(sims <= obs)); hi = float(np.mean(sims >= obs))
+    return lo, min(1.0, 2.0 * min(lo, hi))
 
 
 def main():
@@ -239,9 +269,9 @@ def main():
         w.writerow(["period", "river", "village", "shift_years", "n_dr", "n_fl_starts", "obs", "pA", "expA", "pCp", "expCp", "note"])
     else:
         w.writerow(["variant", "param", "period", "river", "village", "n_dr", "n_fl_starts", "k_layer1", "k_layer2",
-                    "obs", "pA", "expA", "pCp", "expCp", "n_cand_Cp1", "n_cand_Cp2", "note", "seconds"])
+                    "obs", "pA", "expA", "pCp", "expCp", "pCp_lo", "pCp_two", "n_cand_Cp1", "n_cand_Cp2", "note", "seconds"])
     W = WINDOW if VARIANT == "window" else 4
-    rows = 0
+    rows = 0; allsims = {}
     for pi, (pname, (b, e)) in enumerate(PERIODS):
         for li, (river, village, lat, lon) in enumerate(locs):
             t1 = time.time()
@@ -296,7 +326,7 @@ def main():
             if k2 > len(candC2): note.append(f"laag 2 past niet ({k2} > {len(candC2)})")
             if k1 > len(candC1): note.append(f"laag 1 past niet ({k1} > {len(candC1)})")
             if note:
-                w.writerow(row + [""] * 4 + [len(candC1), len(candC2), "; ".join(note), round(time.time() - t1, 1)])
+                w.writerow(row + [""] * 6 + [len(candC1), len(candC2), "; ".join(note), round(time.time() - t1, 1)])
                 f.flush(); rows += 1; continue
             if VARIANT == "base":
                 # zelfde randomstroom als script 37: seed, pass A, pass B', pass C'
@@ -308,8 +338,10 @@ def main():
             elif VARIANT == "block":
                 rng = np.random.default_rng([48, li, pi, 9, W])
                 pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
-                pC, eC, fails = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
-                if fails: note.append(f"{fails} mislukte plaatsingen")
+                pC, eC, restarts, sims = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+                pC_lo, pC_two = two_sided(sims, obs)
+                allsims[f"{pname}|{river}|{village}"] = sims
+                if restarts: note.append(f"{restarts} herstarts")
             elif VARIANT == "season":
                 rng = np.random.default_rng([48, li, pi, 5, 12 if SEASON == "month" else 4])
                 months = pd.DatetimeIndex(weeks).month.values
@@ -321,13 +353,16 @@ def main():
                 rng = np.random.default_rng([48, li, pi, {"window": 1, "edge": 2, "pool": 3, "common": 4}[VARIANT], W])
                 pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
                 pC, eC = sim_pass(dend, candC1, candC2, k1, k2, NSIM, rng, obs, W, isd=isd, prevf=prevf, startrule=True)
-            w.writerow(row + [round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), len(candC1), len(candC2),
-                              "; ".join(note) or "ok", round(time.time() - t1, 1)])
+            w.writerow(row + [round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2),
+                              round(pC_lo, 5) if VARIANT == "block" else "", round(pC_two, 5) if VARIANT == "block" else "",
+                              len(candC1), len(candC2), "; ".join(note) or "ok", round(time.time() - t1, 1)])
             f.flush(); rows += 1
             if rows % 24 == 0 or (li == len(locs) - 1 and pi == 1):
                 el = time.time() - t0
                 print(f"[{rows}] {VARIANT}{tag} {pname} {river} {village[:14]} pC'={pC:.4f} ({el/60:.1f} min)", flush=True)
     f.close()
+    if allsims:
+        np.savez_compressed(f"{OUT}/sims_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.npz", **allsims)
     with open(f"{OUT}/manifest_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.yaml", "w") as fh:
         fh.write(f"script: scripts/48_coauthor_checks.py\nvariant: {VARIANT}\nparam: {tag or '-'}\nwindow: {W}\n"
                  f"nsim: {NSIM}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nreference: {REF}\nrows: {rows}\n"
@@ -349,8 +384,8 @@ def one_test(dend, fst, isd, isf, n, W, rng, groups=None, runs=None):
         return [obs, "", "", "", "", "niet toetsbaar"]
     pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
     if runs is not None:
-        pC, eC, fails = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
-        return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), f"{fails} mislukte plaatsingen" if fails else "ok"]
+        pC, eC, restarts, _ = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+        return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), f"{restarts} herstarts" if restarts else "ok"]
     if groups is not None:
         pC, eC, msg = sim_season(dend, fst, isd, candC1, candC2, groups, NSIM, rng, obs, W)
         return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), msg or "ok"]
