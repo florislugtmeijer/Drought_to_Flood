@@ -67,6 +67,10 @@ REF = os.environ.get("REF", "period")   # common: drempels uit de volle 30 jaar 
 SRI_METHOD = os.environ.get("SRI_METHOD", "gamma")   # np: niet-parametrische SRI (Gringorten per kalenderweek), robuustheidscheck 27 november
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
+LOCS = os.environ.get("LOCS", "")                 # komma-gescheiden deelnamen van locaties, voor gerichte tests
+SAMPLER = os.environ.get("SAMPLER", "mcmc")       # runblok-nul: mcmc (uniform over geldige configuraties) of seq (sequentieel met herstart)
+MCMC_SWEEPS = int(os.environ.get("MCMC_SWEEPS", 200))
+MCMC_INIT = os.environ.get("MCMC_INIT", "mixed")      # observed, seq of mixed
 ST = float(os.environ.get("ST", 1.0)); FQ = float(os.environ.get("FQ", norm.cdf(ST)))   # hoofddefinitie; ST=0.5 FQ=0.6915 voor de ruimere
 ST_COP, FQ_COP = 0.5, 0.6915                # copulakant, voor de variant marginal
 PERIODS = (("first", (0, 5479)), ("second", (5480, 10958)))
@@ -77,9 +81,14 @@ src = "\n".join("".join(c["source"]) for c in json.load(open(NB))["cells"])
 rivers = ast.literal_eval(re.search(r'rivers\s*=\s*(\[.*?\n\])', src, re.S).group(1))
 locs = [(r["river"], l["village"], l["latitude"], l["longitude"]) for r in rivers for l in r["locations"]]
 if LIMIT: locs = locs[:LIMIT]
+if LOCS: locs = [l for l in locs if any(k.lower() in l[1].lower() for k in LOCS.split(","))]
+LOC_RANGE = os.environ.get("LOC_RANGE", "")          # "a:b": alleen locaties a tot b (voor parallelle delen); komt in de bestandsnaam
+if LOC_RANGE:
+    _a, _b = (int(x) for x in LOC_RANGE.split(":")); locs = locs[_a:_b]
 os.makedirs(OUT, exist_ok=True)
 tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
 tag += ("_common" if REF == "common" and VARIANT != "common" else "") + ("_np" if SRI_METHOD == "np" else "")
+tag += (f"_l{LOC_RANGE.replace(':', '-')}" if LOC_RANGE else "")
 OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
 
 
@@ -253,6 +262,123 @@ def sim_block(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n):
     return float(np.mean(sims >= obs)), float(sims.mean()), restarts, sims
 
 
+def _place_longest_first(fst, L, cand, isd, nsim, n, rng, depth=0):
+    """Startconfiguratie voor de mcmc-ketens, los van de waarneming: blokken in
+    volgorde van afnemende lengte, elk uniform op een vrije plek in zijn laag
+    (30 willekeurige pogingen, daarna de exacte vrije verzameling per keten).
+    Ketens waarin een blok nergens meer past worden opnieuw geplaatst. Geldig per
+    constructie; de verdeling ervan doet er niet toe, want de ketens brengen hem
+    naar de uniforme verdeling. Levert pos (nsim, nF) en occ."""
+    if depth > 200: raise RuntimeError("mcmc-start: blok past nergens, ook na herplaatsing")
+    nF = len(fst); pos = np.empty((nsim, nF), int); occ = np.zeros((nsim, n + 64), bool)
+    bad = np.zeros(nsim, bool)
+    for j in np.argsort(-L, kind="stable"):
+        idx = np.arange(L[j] + 1); todo = ~bad; cur = np.zeros(nsim, int)
+        for _ in range(30):
+            if not todo.any(): break
+            t = np.where(todo)[0]
+            x = cand[j][rng.integers(len(cand[j]), size=len(t))]
+            ok = ~occ[t[:, None], x[:, None] + idx].any(axis=1)
+            cur[t[ok]] = x[ok]; todo[t[ok]] = False
+        for r in np.where(todo)[0]:
+            c = np.concatenate([[0], np.cumsum(occ[r])])
+            feas = cand[j][c[cand[j] + L[j] + 1] - c[cand[j]] == 0]
+            if len(feas) == 0: bad[r] = True; todo[r] = False; continue
+            cur[r] = feas[rng.integers(len(feas))]
+        good = ~bad
+        occ[np.where(good)[0][:, None], cur[good][:, None] + idx] = True; pos[good, j] = cur[good]
+    if bad.any():
+        p2, o2 = _place_longest_first(fst, L, cand, isd, int(bad.sum()), n, rng, depth + 1)
+        pos[bad] = p2; occ[bad] = o2
+    return pos, occ
+
+
+def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, sweeps=MCMC_SWEEPS, init=None, note_extra=""):
+    """Runblok-nul, exacte sampler (2 december 2026). Doelverdeling: uniform over alle
+    configuraties van len(fst) blokken met de waargenomen runlengtes, elk blok met zijn
+    start in de toegestane weken van zijn laag (candC1 of candC2), zonder overlap.
+    Sampler: nsim onafhankelijke Metropolis-ketens. Start (MCMC_INIT): "observed", alle
+    ketens in de waargenomen configuratie; "seq", elke keten in een eigen willekeurige
+    plaatsing langste-blok-eerst; "mixed" (standaard), de ene helft zo, de andere helft
+    zo, zodat het verschil tussen de helften de convergentie meet. Per sweep krijgt elk
+    blok, in willekeurige volgorde, een voorstel: met kans 1/2 uniform uit zijn
+    kandidaatweken, anders een verschuiving van 1 tot 3 weken (symmetrisch, alleen
+    naar een kandidaatweek). Het voorstel wordt aangenomen als het blok op de nieuwe
+    plek met geen ander blok overlapt. Beide voorstellen zijn symmetrisch, dus de
+    stationaire verdeling is uniform over de geldige configuraties. Vervangt de
+    sequentiële plaatsing met herstart, die in drukke cellen (Oder Krapowice: 1
+    geslaagde op 300.000 pogingen) niet af komt. Teruggegeven: p (bovenstaart),
+    verwachting, acceptatiekans, verschil in verwachting tussen de twee starthelften,
+    simulatieverdeling."""
+    init = init or MCMC_INIT
+    nF = len(fst); L = np.asarray(runs, int)
+    cand = [candC2 if isd[x] else candC1 for x in fst]
+    cmask = np.zeros((2, n + 64), bool); cmask[0, candC1] = True; cmask[1, candC2] = True
+    lay = np.array([1 if isd[x] else 0 for x in fst])
+    rows = np.arange(nsim)[:, None]
+    n_obs = {"observed": nsim, "seq": 0, "mixed": nsim // 2}[init]
+    pos = np.empty((nsim, nF), int); occ = np.zeros((nsim, n + 64), bool)
+    if n_obs:
+        pos[:n_obs] = np.asarray(fst, int)
+        for j in range(nF):
+            occ[np.arange(n_obs)[:, None], pos[:n_obs, j][:, None] + np.arange(L[j] + 1)] = True
+        # een waargenomen start kan buiten de kandidaatverzameling liggen (laatste W
+        # weken); zulke blokken krijgen eerst een geldige plek
+        for j in range(nF):
+            if cmask[lay[j], int(fst[j])]: continue
+            idx = np.arange(L[j] + 1); r0 = np.arange(n_obs)
+            occ[r0[:, None], pos[:n_obs, j][:, None] + idx] = False
+            todo = np.ones(n_obs, bool); cur = pos[:n_obs, j].copy()
+            for _ in range(10000):
+                if not todo.any(): break
+                t = np.where(todo)[0]; x = cand[j][rng.integers(len(cand[j]), size=len(t))]
+                ok = ~occ[t[:, None], x[:, None] + idx].any(axis=1); cur[t[ok]] = x[ok]; todo[t[ok]] = False
+            else:
+                raise RuntimeError("mcmc: startblok buiten kandidaatverzameling niet te plaatsen")
+            occ[r0[:, None], cur[:, None] + idx] = True; pos[:n_obs, j] = cur
+    if n_obs < nsim:
+        try:
+            p2, o2 = _place_longest_first(fst, L, cand, isd, nsim - n_obs, n, rng)
+            pos[n_obs:] = p2; occ[n_obs:] = o2
+        except RuntimeError:
+            # te volle cel: alle ketens starten in de waargenomen configuratie
+            return sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, sweeps, init="observed", note_extra="start seq niet mogelijk")
+    accepted = 0; proposed = 0
+    hi = dend + W
+    def mean_k():
+        srt = np.sort(pos, axis=1)
+        return float(np.mean([np.count_nonzero(np.searchsorted(srt[r], hi, side="right") - np.searchsorted(srt[r], dend, side="right")) for r in range(nsim)]))
+    checkpoints = {}
+    every = max(1, sweeps // 8)
+    for sw in range(sweeps):
+        if sw % every == 0: checkpoints[sw] = mean_k()
+        for j in rng.permutation(nF):
+            idx = np.arange(L[j] + 1); old = pos[:, j]
+            occ[rows, old[:, None] + idx] = False
+            glob = rng.random(nsim) < 0.5
+            x_g = cand[j][rng.integers(len(cand[j]), size=nsim)]
+            shift = rng.integers(1, 4, size=nsim) * rng.choice([-1, 1], size=nsim)
+            x_l = np.clip(old + shift, 0, n + 63)
+            x = np.where(glob, x_g, x_l)
+            valid = cmask[lay[j], x] & (x <= n - 1 - W)
+            conflict = occ[rows, x[:, None] + idx].any(axis=1) | ~valid
+            new = np.where(conflict, old, x)
+            occ[rows, new[:, None] + idx] = True
+            pos[:, j] = new
+            accepted += int((~conflict).sum()); proposed += nsim
+    for j in range(nF):
+        if not cmask[lay[j], pos[:, j]].all(): raise RuntimeError("zelfcontrole mcmc: start buiten kandidaatverzameling")
+    if int(occ.sum()) != nsim * int((L + 1).sum()): raise RuntimeError("zelfcontrole mcmc: overlap")
+    sims = np.empty(nsim, int)
+    srt = np.sort(pos, axis=1)
+    for s_ in range(nsim):
+        sims[s_] = np.count_nonzero(np.searchsorted(srt[s_], hi, side="right") - np.searchsorted(srt[s_], dend, side="right"))
+    split = float(sims[:n_obs].mean() - sims[n_obs:].mean()) if 0 < n_obs < nsim else float("nan")
+    trace = " ".join(f"{k}:{v:.2f}" for k, v in checkpoints.items()) + f" {sweeps}:{sims.mean():.2f}"
+    info = f"acceptatie {accepted / max(proposed, 1):.2f}, {sweeps} sweeps, start {init}" + (f", helften {split:+.2f}" if np.isfinite(split) else "") + (f", {note_extra}" if note_extra else "") + f"; spoor {trace}"
+    return float(np.mean(sims >= obs)), float(sims.mean()), info, split, sims
+
+
 def two_sided(sims, obs):
     """p onder (sims <= obs) en tweezijdig als 2 * min(p_boven, p_onder), begrensd op 1."""
     lo = float(np.mean(sims <= obs)); hi = float(np.mean(sims >= obs))
@@ -273,7 +399,7 @@ def main():
     W = WINDOW if VARIANT == "window" else 4
     rows = 0; allsims = {}
     for pi, (pname, (b, e)) in enumerate(PERIODS):
-        for li, (river, village, lat, lon) in enumerate(locs):
+        for li, (river, village, lat, lon) in enumerate(locs, start=_a if LOC_RANGE else 0):
             t1 = time.time()
             if VARIANT == "marginal":
                 sri, q, weeks = chain(lat, lon, b, e, 4)
@@ -338,10 +464,14 @@ def main():
             elif VARIANT == "block":
                 rng = np.random.default_rng([48, li, pi, 9, W])
                 pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
-                pC, eC, restarts, sims = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+                if SAMPLER == "mcmc":
+                    pC, eC, info, split, sims = sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+                    note.append(info)
+                else:
+                    pC, eC, restarts, sims = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+                    if restarts: note.append(f"{restarts} herstarts")
                 pC_lo, pC_two = two_sided(sims, obs)
                 allsims[f"{pname}|{river}|{village}"] = sims
-                if restarts: note.append(f"{restarts} herstarts")
             elif VARIANT == "season":
                 rng = np.random.default_rng([48, li, pi, 5, 12 if SEASON == "month" else 4])
                 months = pd.DatetimeIndex(weeks).month.values
@@ -365,7 +495,7 @@ def main():
         np.savez_compressed(f"{OUT}/sims_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.npz", **allsims)
     with open(f"{OUT}/manifest_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.yaml", "w") as fh:
         fh.write(f"script: scripts/48_coauthor_checks.py\nvariant: {VARIANT}\nparam: {tag or '-'}\nwindow: {W}\n"
-                 f"nsim: {NSIM}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nreference: {REF}\nrows: {rows}\n"
+                 f"nsim: {NSIM}\nsampler: {SAMPLER if VARIANT == 'block' or SHIFT_NULL == 'block' else '-'}\nmcmc_sweeps: {MCMC_SWEEPS}\nmcmc_init: {MCMC_INIT}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nreference: {REF}\nrows: {rows}\n"
                  f"run_minutes: {(time.time() - t0) / 60:.1f}\npython: {platform.python_version()}\n"
                  f"inputs:\n  {DATA}: {sha256(DATA)}\n")
     print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")
@@ -384,6 +514,9 @@ def one_test(dend, fst, isd, isf, n, W, rng, groups=None, runs=None):
         return [obs, "", "", "", "", "niet toetsbaar"]
     pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
     if runs is not None:
+        if SAMPLER == "mcmc":
+            pC, eC, info, split, _ = sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+            return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), info.split(";")[0]]
         pC, eC, restarts, _ = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
         return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), f"{restarts} herstarts" if restarts else "ok"]
     if groups is not None:
