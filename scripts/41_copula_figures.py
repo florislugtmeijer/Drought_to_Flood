@@ -43,12 +43,12 @@ from dtf.copula import fit_copula, flood_peak_after_drought, mean_severity_per_w
 
 DATA = "data/efas_v5_dis06_48_locations_1995_2024.nc"
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
-BOOT = "results/2026-09-02_copula_bootstrap/transition_ci.csv"
-OUT = "results/2026-10-22_copula_figures"
+BOOT = os.environ.get("BOOT", "results/2026-09-02_copula_bootstrap/transition_ci.csv")
+OUT = os.environ.get("OUT", "results/2026-10-22_copula_figures")
 THRESHOLD, DT, SEED, N_POINT = 0.5, 4, 42, 100000
 Y = np.linspace(0, 1, 101)
 Q_TEXT = 0.6915
-PAIRS = {"drought_peak": [1, 2], "mean_drought_severity": [0.5, 1]}
+from dtf.classes import PAIRS, CLASSES   # klassegrenzen, COPULA_CLASSES=r2 voor de oude
 PERIODS = {"first": (0, 5479), "second": (5480, 10958)}
 LABEL_PERIOD = {"first": "Period 1 (1995-2009)", "second": "Period 2 (2010-2024)"}
 LABEL_PAIR = {"drought_peak": "drought peak", "mean_drought_severity": "mean severity"}

@@ -50,12 +50,12 @@ from vinecopulas.bivariate import bestcop, random as cop_random, copulas
 
 DATA = "data/efas_v5_dis06_48_locations_1995_2024.nc"
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
-OUT = "results/2026-09-02_dependence_tests"
+OUT = os.environ.get("OUT", "results/2026-09-02_dependence_tests")
 THRESHOLD, DT, SEED = 0.5, 4, 43
 B_PERM, N_DRAW = 1000, 20000
 Y = np.linspace(0, 1, 101)
 QI = {"q6915": 69, "q90": 90, "q95": 95}
-PAIRS = {"drought_peak": [1, 2], "mean_drought_severity": [0.5, 1]}
+from dtf.classes import PAIRS, CLASSES   # klassegrenzen, COPULA_CLASSES=r2 voor de oude
 PERIODS = {"first": (0, 5479), "second": (5480, 10958)}
 COPS = list(range(1, 16))
 WORKERS = max(1, mp.cpu_count() - 2)

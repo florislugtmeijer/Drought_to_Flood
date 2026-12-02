@@ -24,10 +24,10 @@ Draaien vanuit de repo-root:
 import os, hashlib, platform
 import numpy as np, pandas as pd
 
-CELLS = "results/2026-10-22_copula_family_and_flood_level/cells.csv"
+CELLS = os.environ.get("CELLS", "results/2026-10-22_copula_family_and_flood_level/cells.csv")
 BOOT = os.environ.get("BOOT", "results/2026-10-22_copula_bootstrap_6915")
 COL = os.environ.get("COL", "y_q6915")
-TESTS = "results/2026-09-02_dependence_tests/dependence_tests.csv"
+TESTS = os.environ.get("TESTS", "results/2026-09-02_dependence_tests/dependence_tests.csv")
 OUT = os.environ.get("OUT", "results/2026-10-22_appendix_e_copula_table")
 KEY = ["river", "village", "period", "pair"]
 TOETSEN = ["tau_p", "hoeffd_p", "aic_perm_p", "cp_q6915_p"]
