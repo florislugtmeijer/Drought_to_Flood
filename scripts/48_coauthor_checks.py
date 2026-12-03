@@ -237,7 +237,7 @@ def sim_block(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n):
     L = [int(r) for r in runs]
     s = 0
     while s < nsim:
-        occ = np.zeros(n + 64, bool); chosen = []; complete = True
+        occ = np.zeros(n + max(L) + 70, bool); chosen = []; complete = True
         for j in rng.permutation(len(fst)):
             cand = layer[j]; Lj = L[j]; ok = False
             for _ in range(30):
@@ -270,7 +270,7 @@ def _place_longest_first(fst, L, cand, isd, nsim, n, rng, depth=0):
     constructie; de verdeling ervan doet er niet toe, want de ketens brengen hem
     naar de uniforme verdeling. Levert pos (nsim, nF) en occ."""
     if depth > 200: raise RuntimeError("mcmc-start: blok past nergens, ook na herplaatsing")
-    nF = len(fst); pos = np.empty((nsim, nF), int); occ = np.zeros((nsim, n + 64), bool)
+    nF = len(fst); pos = np.empty((nsim, nF), int); occ = np.zeros((nsim, n + int(L.max()) + 70), bool)
     bad = np.zeros(nsim, bool)
     for j in np.argsort(-L, kind="stable"):
         idx = np.arange(L[j] + 1); todo = ~bad; cur = np.zeros(nsim, int)
@@ -313,11 +313,12 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
     init = init or MCMC_INIT
     nF = len(fst); L = np.asarray(runs, int)
     cand = [candC2 if isd[x] else candC1 for x in fst]
-    cmask = np.zeros((2, n + 64), bool); cmask[0, candC1] = True; cmask[1, candC2] = True
+    PAD = n + int(L.max()) + 70   # marge achter de reeks: lange runs (gereguleerde cellen) mogen niet buiten de array vallen
+    cmask = np.zeros((2, PAD), bool); cmask[0, candC1] = True; cmask[1, candC2] = True
     lay = np.array([1 if isd[x] else 0 for x in fst])
     rows = np.arange(nsim)[:, None]
     n_obs = {"observed": nsim, "seq": 0, "mixed": nsim // 2}[init]
-    pos = np.empty((nsim, nF), int); occ = np.zeros((nsim, n + 64), bool)
+    pos = np.empty((nsim, nF), int); occ = np.zeros((nsim, PAD), bool)
     if n_obs:
         pos[:n_obs] = np.asarray(fst, int)
         for j in range(nF):
@@ -358,7 +359,7 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
             glob = rng.random(nsim) < 0.5
             x_g = cand[j][rng.integers(len(cand[j]), size=nsim)]
             shift = rng.integers(1, 4, size=nsim) * rng.choice([-1, 1], size=nsim)
-            x_l = np.clip(old + shift, 0, n + 63)
+            x_l = np.clip(old + shift, 0, n - 1)
             x = np.where(glob, x_g, x_l)
             valid = cmask[lay[j], x] & (x <= n - 1 - W)
             conflict = occ[rows, x[:, None] + idx].any(axis=1) | ~valid
