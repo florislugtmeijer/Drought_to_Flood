@@ -67,6 +67,7 @@ REF = os.environ.get("REF", "period")   # common: drempels uit de volle 30 jaar 
 SRI_METHOD = os.environ.get("SRI_METHOD", "gamma")   # np: niet-parametrische SRI (Gringorten per kalenderweek), robuustheidscheck 27 november
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
+STAT = os.environ.get("STAT", "trigger")          # trigger: droogtes gevolgd door een floodstart binnen W weken (hoofdtoets); precursor: floodstarts voorafgegaan door een droogte-einde binnen W weken (vraag Paolo, W38)
 LOCS = os.environ.get("LOCS", "")                 # komma-gescheiden deelnamen van locaties, voor gerichte tests
 SAMPLER = os.environ.get("SAMPLER", "mcmc")       # runblok-nul: mcmc (uniform over geldige configuraties) of seq (sequentieel met herstart)
 MCMC_SWEEPS = int(os.environ.get("MCMC_SWEEPS", 200))
@@ -88,6 +89,7 @@ if LOC_RANGE:
 os.makedirs(OUT, exist_ok=True)
 tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
 tag += ("_common" if REF == "common" and VARIANT != "common" else "") + ("_np" if SRI_METHOD == "np" else "")
+tag += ("_pre" if STAT == "precursor" else "")
 tag += (f"_l{LOC_RANGE.replace(':', '-')}" if LOC_RANGE else "")
 OUTCSV = f"{OUT}/{VARIANT}{tag}{'_smoke' if LIMIT else ''}.csv"
 
@@ -175,6 +177,12 @@ def events(sri, q, weeks, st, fq, W):
 
 
 def count(dend, rf_sorted, W):
+    """Aantal coincidenties. trigger: droogte-eindes e met minstens een floodstart s in
+    (e, e + W]. precursor: floodstarts s met minstens een droogte-einde e in [s - W, s)."""
+    if STAT == "precursor":
+        d = np.sort(dend)
+        return int(np.count_nonzero(np.searchsorted(d, rf_sorted - 1, side="right")
+                                    - np.searchsorted(d, rf_sorted - W - 1, side="right")))
     return int(np.count_nonzero(np.searchsorted(rf_sorted, dend + W, side="right")
                                 - np.searchsorted(rf_sorted, dend, side="right")))
 
@@ -187,7 +195,7 @@ def sim_pass(dend, cand1, cand2, k1, k2, nsim, rng, obs, W, isd=None, prevf=None
         if k1: parts.append(rng.choice(cand1, size=k1, replace=False))
         if k2: parts.append(rng.choice(cand2, size=k2, replace=False))
         rf = np.sort(np.concatenate(parts)) if parts else np.empty(0, int)
-        sims[s] = np.count_nonzero(np.searchsorted(rf, hi, side="right") - np.searchsorted(rf, dend, side="right"))
+        sims[s] = count(dend, rf, W)
         if s == 0 and isd is not None:
             if k1 and isd[parts[0]].any(): raise RuntimeError("zelfcontrole: laag-1-start op droogteweek")
             if k2 and not isd[parts[-1]].all(): raise RuntimeError("zelfcontrole: laag-2-start niet op droogteweek")
@@ -215,7 +223,7 @@ def sim_season(dend, fst, isd, candC1, candC2, groups, nsim, rng, obs, W):
     sims = np.empty(nsim, dtype=int); hi = dend + W
     for s in range(nsim):
         rf = np.sort(np.concatenate([rng.choice(pool, size=k, replace=False) for pool, k in plan]))
-        sims[s] = np.count_nonzero(np.searchsorted(rf, hi, side="right") - np.searchsorted(rf, dend, side="right"))
+        sims[s] = count(dend, rf, W)
     return float(np.mean(sims >= obs)), float(sims.mean()), "; ".join(notes)
 
 
@@ -257,7 +265,7 @@ def sim_block(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n):
             continue
         rf = np.sort(np.array(chosen, dtype=int))
         if len(rf) != len(fst): raise RuntimeError("zelfcontrole: aantal blokken")
-        sims[s] = np.count_nonzero(np.searchsorted(rf, hi, side="right") - np.searchsorted(rf, dend, side="right"))
+        sims[s] = count(dend, rf, W)
         s += 1
     return float(np.mean(sims >= obs)), float(sims.mean()), restarts, sims
 
@@ -348,7 +356,7 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
     hi = dend + W
     def mean_k():
         srt = np.sort(pos, axis=1)
-        return float(np.mean([np.count_nonzero(np.searchsorted(srt[r], hi, side="right") - np.searchsorted(srt[r], dend, side="right")) for r in range(nsim)]))
+        return float(np.mean([count(dend, srt[r], W) for r in range(nsim)]))
     checkpoints = {}
     every = max(1, sweeps // 8)
     for sw in range(sweeps):
@@ -373,7 +381,7 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
     sims = np.empty(nsim, int)
     srt = np.sort(pos, axis=1)
     for s_ in range(nsim):
-        sims[s_] = np.count_nonzero(np.searchsorted(srt[s_], hi, side="right") - np.searchsorted(srt[s_], dend, side="right"))
+        sims[s_] = count(dend, srt[s_], W)
     split = float(sims[:n_obs].mean() - sims[n_obs:].mean()) if 0 < n_obs < nsim else float("nan")
     trace = " ".join(f"{k}:{v:.2f}" for k, v in checkpoints.items()) + f" {sweeps}:{sims.mean():.2f}"
     info = f"acceptatie {accepted / max(proposed, 1):.2f}, {sweeps} sweeps, start {init}" + (f", helften {split:+.2f}" if np.isfinite(split) else "") + (f", {note_extra}" if note_extra else "") + f"; spoor {trace}"
@@ -496,7 +504,7 @@ def main():
         np.savez_compressed(f"{OUT}/sims_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.npz", **allsims)
     with open(f"{OUT}/manifest_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.yaml", "w") as fh:
         fh.write(f"script: scripts/48_coauthor_checks.py\nvariant: {VARIANT}\nparam: {tag or '-'}\nwindow: {W}\n"
-                 f"nsim: {NSIM}\nsampler: {SAMPLER if VARIANT == 'block' or SHIFT_NULL == 'block' else '-'}\nmcmc_sweeps: {MCMC_SWEEPS}\nmcmc_init: {MCMC_INIT}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nreference: {REF}\nrows: {rows}\n"
+                 f"nsim: {NSIM}\nsampler: {SAMPLER if VARIANT == 'block' or SHIFT_NULL == 'block' else '-'}\nmcmc_sweeps: {MCMC_SWEEPS}\nmcmc_init: {MCMC_INIT}\nstatistic: {STAT}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nreference: {REF}\nrows: {rows}\n"
                  f"run_minutes: {(time.time() - t0) / 60:.1f}\npython: {platform.python_version()}\n"
                  f"inputs:\n  {DATA}: {sha256(DATA)}\n")
     print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")

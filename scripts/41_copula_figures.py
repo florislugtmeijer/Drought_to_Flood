@@ -45,6 +45,8 @@ DATA = "data/efas_v5_dis06_48_locations_1995_2024.nc"
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
 BOOT = os.environ.get("BOOT", "results/2026-09-02_copula_bootstrap/transition_ci.csv")
 OUT = os.environ.get("OUT", "results/2026-10-22_copula_figures")
+TESTS = os.environ.get("TESTS", "")   # dependence_tests.csv van script 25: tau en aantal significante toetsen in de paneltitel (besluit 8d)
+TOETSEN = ["tau_p", "hoeffd_p", "aic_perm_p", "cp_q6915_p"]
 THRESHOLD, DT, SEED, N_POINT = 0.5, 4, 42, 100000
 Y = np.linspace(0, 1, 101)
 Q_TEXT = 0.6915
@@ -63,6 +65,21 @@ FIGURES = [  # nummer, rivier, locatie, variabele, Engelse plaatsnaam
 # oranje unconditioneel, oppervlak in viridis. Besluit Floris 27 oktober 2026.
 MINOR, MAJOR, UNCOND = "green", "red", "orange"
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+
+
+
+_TESTS = None
+def test_label(river, village, pname, pair):
+    """'; tau = +0.12, 3 of 4 tests' uit de afhankelijkheidstoetsen, leeg zonder TESTS."""
+    global _TESTS
+    if not TESTS: return ""
+    if _TESTS is None:
+        import pandas as pd
+        _TESTS = pd.read_csv(TESTS)
+    t = _TESTS[(_TESTS.river == river) & (_TESTS.village == village) & (_TESTS.period == pname) & (_TESTS.pair == pair)]
+    if t.empty: return ""
+    r = t.iloc[0]
+    return f"; \u03c4 = {r.tau:+.2f}, {int((r[TOETSEN] < 0.05).sum())} of 4 tests"
 
 
 def inputs(data, lat, lon, b, e):
@@ -176,7 +193,8 @@ def main():
             axes[pi, 0].set_title(f"({'ac'[pi]})  {LABEL_PERIOD[pname]}", loc="left", fontsize=8)
             axes[pi, 1].set_title(f"({'bd'[pi]})  {res['n_events']} droughts, "
                                   f"{res['k_major']} major"
-                                  + ("" if res["k_major"] >= K_MAJOR_MIN else f" (fewer than {K_MAJOR_MIN}, curve not shown)"),
+                                  + ("" if res["k_major"] >= K_MAJOR_MIN else f" (fewer than {K_MAJOR_MIN}, curve not shown)")
+                                  + test_label(river, village, pname, pair),
                                   loc="left", fontsize=8)
             if pi == 0:
                 handles, labels = axes[pi, 1].get_legend_handles_labels()
