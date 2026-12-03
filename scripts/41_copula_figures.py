@@ -48,7 +48,7 @@ OUT = os.environ.get("OUT", "results/2026-10-22_copula_figures")
 THRESHOLD, DT, SEED, N_POINT = 0.5, 4, 42, 100000
 Y = np.linspace(0, 1, 101)
 Q_TEXT = 0.6915
-from dtf.classes import PAIRS, CLASSES   # klassegrenzen, COPULA_CLASSES=r2 voor de oude
+from dtf.classes import PAIRS, CLASSES, K_MAJOR_MIN   # klassegrenzen en minimum major-klasse (C45)
 PERIODS = {"first": (0, 5479), "second": (5480, 10958)}
 LABEL_PERIOD = {"first": "Period 1 (1995-2009)", "second": "Period 2 (2010-2024)"}
 LABEL_PAIR = {"drought_peak": "drought peak", "mean_drought_severity": "mean severity"}
@@ -140,7 +140,7 @@ def main():
             ax = axes[pi, 0]
             pm = ax.pcolormesh(Y, vals, res["surface"], shading="auto", cmap="viridis",
                                vmin=0, vmax=1, rasterized=True)
-            for x0, col, lab in ((X[0], "white", "minor"), (X[1], "red", "major")):
+            for x0, col, lab in ((X[0], "white", "minor"), (X[1], "red", "major"))[:2 if res["k_major"] >= K_MAJOR_MIN else 1]:
                 if vals.min() <= x0 <= vals.max():
                     ax.axhline(x0, color=col, lw=1.0, ls=(0, (4, 2)))
                     ax.text(1.0, x0, f" {lab}", color=INK2, va="center", ha="left", fontsize=7,
@@ -154,8 +154,11 @@ def main():
             cb.ax.tick_params(labelsize=7, width=0.4)
 
             ax = axes[pi, 1]
+            show_major = res["k_major"] >= K_MAJOR_MIN
             for qty, col, lab in (("minor_resel", MINOR, "Minor drought"),
                                   ("major_resel", MAJOR, "Major drought")):
+                if qty == "major_resel" and not show_major:
+                    continue   # C45: te weinig zware droogtes, de curve zou extrapolatie zijn
                 lo, hi = get(qty, "lo"), get(qty, "hi")
                 ax.fill_between(Y, lo, hi, color=col, alpha=0.18, lw=0)
                 ax.plot(Y, res["conditional_minor" if qty == "minor_resel" else "conditional_major"],
@@ -172,7 +175,9 @@ def main():
                     a.spines[s].set_visible(False)
             axes[pi, 0].set_title(f"({'ac'[pi]})  {LABEL_PERIOD[pname]}", loc="left", fontsize=8)
             axes[pi, 1].set_title(f"({'bd'[pi]})  {res['n_events']} droughts, "
-                                  f"{res['k_major']} major", loc="left", fontsize=8)
+                                  f"{res['k_major']} major"
+                                  + ("" if res["k_major"] >= K_MAJOR_MIN else f" (fewer than {K_MAJOR_MIN}, curve not shown)"),
+                                  loc="left", fontsize=8)
             if pi == 0:
                 handles, labels = axes[pi, 1].get_legend_handles_labels()
                 fig.legend(handles, labels, frameon=False, fontsize=7, loc="lower center",

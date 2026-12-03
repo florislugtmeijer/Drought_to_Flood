@@ -21,7 +21,9 @@ Uitvoer in results/2026-10-22_appendix_e_copula_table/:
 Draaien vanuit de repo-root:
   uv run --frozen python scripts/42_appendix_e_copula_table.py
 """
-import os, hashlib, platform
+import os, sys, hashlib, platform
+sys.path.insert(0, "src")
+from dtf.classes import K_MAJOR_MIN   # C45: major-cijfers alleen bij minstens zoveel zware droogtes
 import numpy as np, pandas as pd
 
 CELLS = os.environ.get("CELLS", "results/2026-10-22_copula_family_and_flood_level/cells.csv")
@@ -72,15 +74,16 @@ def main():
     lines = ["| River | Location | Period | Drought variable | Droughts | Major | Copula | ΔAIC to second (family) | Max. curve difference, minor / major | Selected in bootstrap | P, minor drought | P, major drought | Dependence part | Tests | Kendall's τ |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for _, r in t.iterrows():
+        few = int(r.k_major) < K_MAJOR_MIN
         lines.append("| " + " | ".join([
             r.river, PLACE.get(r.village, r.village), "1" if r.period == "first" else "2",
             "drought peak" if r.pair == "drought_peak" else "mean severity",
             str(int(r.n_events)), str(int(r.k_major)), r.family,
             f"{r.delta_aic:.2f} ({r.runner_up})",
-            f"{f2(r.max_abs_diff_minor)} / {f2(r.max_abs_diff_major) or '–'}",
+            f"{f2(r.max_abs_diff_minor)} / {'–' if few else (f2(r.max_abs_diff_major) or '–')}",
             f"{100 * r.modal_share:.0f}%" if not pd.isna(r.modal_share) else "",
             ci_s(r.minor_resel_point, r.minor_resel_lo, r.minor_resel_hi),
-            ci_s(r.major_resel_point, r.major_resel_lo, r.major_resel_hi),
+            "–" if few else ci_s(r.major_resel_point, r.major_resel_lo, r.major_resel_hi),
             ci_s(r.copula_part_point, r.copula_part_lo, r.copula_part_hi),
             f"{int(r.n_tests)}/4" if not pd.isna(r.n_tests) else "",
             f2(r.tau)]) + " |")
@@ -93,7 +96,8 @@ def main():
                "resamples in which the most frequent family was selected. P: transition probability "
                "with 95% bootstrap interval. Dependence part: conditional probability after a minor "
                "drought minus 1 − F_Y, with 95% interval. Tests: number of the four dependence tests "
-               "significant at the 5% level (Section 2.4.2).")
+               "significant at the 5% level (Section 2.4.2). Where fewer than " + str(K_MAJOR_MIN) + " major droughts occur, "
+               "the major-drought values are not given (–), as the curve would rest on extrapolation of the copula model.")
     open(f"{OUT}/appendix_e_copula_table.md", "w").write(caption + "\n\n" + "\n".join(lines) + "\n")
     with open(f"{OUT}/manifest.yaml", "w") as fh:
         fh.write(f"script: scripts/42_appendix_e_copula_table.py\npython: {platform.python_version()}\n"
