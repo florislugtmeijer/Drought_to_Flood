@@ -64,6 +64,7 @@ FIGURES = [  # nummer, rivier, locatie, variabele, Engelse plaatsnaam
 # Kleuren als in de ingediende versie (notebook cel 25): groen mild, rood zwaar,
 # oranje unconditioneel, oppervlak in viridis. Besluit Floris 27 oktober 2026.
 MINOR, MAJOR, UNCOND = "green", "red", "orange"
+MILD = "#2a78d6"   # R3 (besluit 11): de milde curve, 1 - F_Y, elke droogte; geen bootstrapband in transition_ci.csv
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 
 
@@ -157,7 +158,7 @@ def main():
             ax = axes[pi, 0]
             pm = ax.pcolormesh(Y, vals, res["surface"], shading="auto", cmap="viridis",
                                vmin=0, vmax=1, rasterized=True)
-            for x0, col, lab in ((X[0], "white", "minor"), (X[1], "red", "major"))[:2 if res["k_major"] >= K_MAJOR_MIN else 1]:
+            for x0, col, lab in ((X[0], "white", "moderate"), (X[1], "red", "severe"))[:2 if res["k_major"] >= K_MAJOR_MIN else 1]:
                 if vals.min() <= x0 <= vals.max():
                     ax.axhline(x0, color=col, lw=1.0, ls=(0, (4, 2)))
                     ax.text(1.0, x0, f" {lab}", color=INK2, va="center", ha="left", fontsize=7,
@@ -165,15 +166,16 @@ def main():
             ax.set_xlim(0, 1)
             ax.set_xlabel("Flood quantile q")
             ax.set_ylabel(f"Prior {LABEL_PAIR[pair]} x")
-            cb = fig.colorbar(pm, ax=ax, fraction=0.05, pad=0.16)
+            cb = fig.colorbar(pm, ax=ax, fraction=0.05, pad=0.27)
             cb.set_label("P(peak > q | drought ≥ x)", fontsize=7)
             cb.outline.set_linewidth(0.4)
             cb.ax.tick_params(labelsize=7, width=0.4)
 
             ax = axes[pi, 1]
             show_major = res["k_major"] >= K_MAJOR_MIN
-            for qty, col, lab in (("minor_resel", MINOR, "Minor drought"),
-                                  ("major_resel", MAJOR, "Major drought")):
+            ax.plot(Y, res["independence_reference"], color=MILD, lw=1.4, label="Mild drought (any drought)")
+            for qty, col, lab in (("minor_resel", MINOR, "Moderate drought"),
+                                  ("major_resel", MAJOR, "Severe drought")):
                 if qty == "major_resel" and not show_major:
                     continue   # C45: te weinig zware droogtes, de curve zou extrapolatie zijn
                 lo, hi = get(qty, "lo"), get(qty, "hi")
@@ -192,14 +194,14 @@ def main():
                     a.spines[s].set_visible(False)
             axes[pi, 0].set_title(f"({'ac'[pi]})  {LABEL_PERIOD[pname]}", loc="left", fontsize=8)
             axes[pi, 1].set_title(f"({'bd'[pi]})  {res['n_events']} droughts, "
-                                  f"{res['k_major']} major"
+                                  f"{res['k_major']} severe"
                                   + ("" if res["k_major"] >= K_MAJOR_MIN else f" (fewer than {K_MAJOR_MIN}, curve not shown)")
                                   + test_label(river, village, pname, pair),
                                   loc="left", fontsize=8)
             if pi == 0:
                 handles, labels = axes[pi, 1].get_legend_handles_labels()
                 fig.legend(handles, labels, frameon=False, fontsize=7, loc="lower center",
-                           ncol=5, handlelength=2.2, bbox_to_anchor=(0.5, -0.02))
+                           ncol=3, handlelength=2.2, bbox_to_anchor=(0.5, -0.06))
         fig.suptitle(f"{river}, {place}: {LABEL_PAIR[pair]}", x=0.02, ha="left",
                      fontsize=9, color=INK)
         for ext, kw in (("png", {"dpi": 300}), ("pdf", {})):
