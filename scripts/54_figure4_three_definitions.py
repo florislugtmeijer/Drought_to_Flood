@@ -104,8 +104,8 @@ def main():
             "drought levels (columns; Table 2) and two periods (rows). The expectation is the mean of the Monte "
             "Carlo null distribution (Section 2.4.1). Green: more transitions than expected; brown: fewer. A black "
             "outline marks locations where droughts are followed by floods more often than expected (Monte Carlo "
-            "p < 0.05, Table 3). The four locations where the SRI detects very few droughts (Table 3, †) are not "
-            "shown.")
+            "p < 0.05, Table 3). The colour scale is logarithmic and capped at 0.5 and 2. The four locations where "
+            "the SRI detects very few droughts (Table 3, †) are not shown.")
     short = ("Figure 4: Observed over expected drought-to-flood transitions per location for the three drought "
              "levels (columns) and two periods (rows). Black outline: more transitions than expected "
              "(Monte Carlo p < 0.05). Locations where the SRI detects very few droughts are not shown.")
