@@ -22,10 +22,13 @@ import os, hashlib, platform
 import pandas as pd
 
 SRC = "results/2026-11-26_coauthor_checks"
-DEFS = (("mild", 0.5, "0.6915", f"{SRC}/block_sri0.5_mcmc.csv"),
+# Besluit 7 december 2026: de cellen met het exacte floodniveau (script 56). FLOODLEVEL=rounded
+# leest de afgeronde productieruns van 3 en 4 december, voor het reproduceren van de oude tabel.
+EX = "" if os.environ.get("FLOODLEVEL", "exact") == "rounded" else "_exact"
+DEFS = (("mild", 0.5, "0.6915", f"{SRC}/block_sri0.5_mcmc{EX}.csv"),
         ("moderate", 1.0, "0.8413", f"{SRC}/block_mcmc.csv"),
-        ("severe", 1.5, "0.9332", f"{SRC}/block_sri1.5_fq0.9332_mcmc.csv"))
-OUT = os.environ.get("OUT", "results/2026-12-04_table3_three_definitions")
+        ("severe", 1.5, "0.9332", f"{SRC}/block_sri1.5_fq0.9332_mcmc{EX}.csv"))
+OUT = os.environ.get("OUT", "results/2026-12-07_table3_three_definitions")
 ALPHA = 0.05
 PLACE = {"Turijn": "Turin", "Turon": "Toruń", "Warchau": "Warsaw", "Straatsburg": "Strasbourg",
          "Krementsjoek": "Kremenchuk", "Rostov - Dov": "Rostov-on-Don", "St. Maurillle": "Saint-Maurille",

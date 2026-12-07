@@ -23,12 +23,15 @@ from matplotlib.lines import Line2D
 import cartopy.crs as ccrs, cartopy.feature as cf
 
 R = "results/2026-11-26_coauthor_checks"
-DEFS = [("SRI < −0.5", f"{R}/block_sri0.5_mcmc.csv"),
+# Besluit 7 december 2026: de cellen met het exacte floodniveau (script 56). FLOODLEVEL=rounded
+# leest de afgeronde productieruns van 3 en 4 december, voor het reproduceren van de oude tabel.
+EX = "" if os.environ.get("FLOODLEVEL", "exact") == "rounded" else "_exact"
+DEFS = [("SRI < −0.5", f"{R}/block_sri0.5_mcmc{EX}.csv"),
         ("SRI < −1", f"{R}/block_mcmc.csv"),
-        ("SRI < −1.5", f"{R}/block_sri1.5_fq0.9332_mcmc.csv")]
+        ("SRI < −1.5", f"{R}/block_sri1.5_fq0.9332_mcmc{EX}.csv")]
 PERIODS = [("first", "Period 1 (1995–2009)"), ("second", "Period 2 (2010–2024)")]
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
-OUT = os.environ.get("OUT", "results/2026-12-03_figure4_three_definitions")
+OUT = os.environ.get("OUT", "results/2026-12-07_figure4_three_definitions")
 REGULATED = ("Krementsjoek", "Dnipro", "Cherson", "Vila Velha")
 EXTENT = (-10.5, 31.5, 36, 56.5); ALPHA = 0.05
 INK, INK2 = "#0b0b0b", "#52514e"
