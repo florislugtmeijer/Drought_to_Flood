@@ -100,16 +100,15 @@ def main():
     n = v.groupby(["definition", "period"], sort=False).agg(shown=("ratio", "size"), sig=("significant", "sum"),
                                                               below1=("ratio", lambda s: int((s < 1).sum())))
     print(n.to_string())
-    full = ("Figure 4: Ratio of observed to expected drought-to-flood transitions per location, for three drought "
-            "definitions (columns: SRI < −0.5, < −1 and < −1.5, each with the mirrored flood quantile "
-            "0.69, 0.84 and 0.93) and two periods (rows). The expectation is the mean of the Monte Carlo null "
-            "distribution (Section 2.4.1). Green: more transitions than expected; brown: fewer. A black outline marks "
-            "locations where droughts are followed by floods more often than expected (one-sided Monte Carlo "
-            "p < 0.05, Table 3). The colour scale is logarithmic and capped at 0.5 and 2. The four regulated "
-            "locations (Table 3, †) are not shown.")
-    short = ("Figure 4: Observed over expected drought-to-flood transitions per location for three drought "
-             "definitions (columns) and two periods (rows). Black outline: more transitions than expected "
-             "(one-sided Monte Carlo p < 0.05). Regulated locations not shown.")
+    full = ("Figure 4: Ratio of observed to expected drought-to-flood transitions per location, for the three "
+            "drought levels (columns; Table 2) and two periods (rows). The expectation is the mean of the Monte "
+            "Carlo null distribution (Section 2.4.1). Green: more transitions than expected; brown: fewer. A black "
+            "outline marks locations where droughts are followed by floods more often than expected (Monte Carlo "
+            "p < 0.05, Table 3). The four locations where the SRI detects very few droughts (Table 3, †) are not "
+            "shown.")
+    short = ("Figure 4: Observed over expected drought-to-flood transitions per location for the three drought "
+             "levels (columns) and two periods (rows). Black outline: more transitions than expected "
+             "(Monte Carlo p < 0.05). Locations where the SRI detects very few droughts are not shown.")
     open(f"{OUT}/caption_en.md", "w").write("Full:\n\n" + full + "\n\nCompact:\n\n" + short + "\n")
     with open(f"{OUT}/manifest.yaml", "w") as fh:
         fh.write(f"script: scripts/54_figure4_three_definitions.py\npython: {platform.python_version()}\ninputs:\n")
