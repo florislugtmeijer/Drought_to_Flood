@@ -44,6 +44,10 @@ een manifest. Rooktest met LIMIT=2.
 
   VARIANT=base uv run --frozen python scripts/48_coauthor_checks.py
   VARIANT=window WINDOW=2 uv run --frozen python scripts/48_coauthor_checks.py
+
+Sinds 8 december geldt WINDOW ook voor VARIANT=block (vraag C31 onder de
+runblok-nul); bij WINDOW=4 (standaard) is de uitvoer gelijk aan die van daarvoor,
+met dezelfde seed, en de bestandsnaam krijgt _w<W> alleen als W niet 4 is.
 """
 import sys, os, json, re, ast, csv, time, hashlib, platform, warnings
 sys.path.insert(0, "src"); warnings.filterwarnings("ignore")
@@ -87,7 +91,7 @@ LOC_RANGE = os.environ.get("LOC_RANGE", "")          # "a:b": alleen locaties a 
 if LOC_RANGE:
     _a, _b = (int(x) for x in LOC_RANGE.split(":")); locs = locs[_a:_b]
 os.makedirs(OUT, exist_ok=True)
-tag = {"window": f"_w{WINDOW}", "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
+tag = {"window": f"_w{WINDOW}", "block": (f"_w{WINDOW}" if WINDOW != 4 else ""), "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
 tag += ("_common" if REF == "common" and VARIANT != "common" else "") + ("_np" if SRI_METHOD == "np" else "")
 tag += ("_pre" if STAT == "precursor" else "")
 tag += (f"_l{LOC_RANGE.replace(':', '-')}" if LOC_RANGE else "")
@@ -405,7 +409,7 @@ def main():
     else:
         w.writerow(["variant", "param", "period", "river", "village", "n_dr", "n_fl_starts", "k_layer1", "k_layer2",
                     "obs", "pA", "expA", "pCp", "expCp", "pCp_lo", "pCp_two", "n_cand_Cp1", "n_cand_Cp2", "note", "seconds"])
-    W = WINDOW if VARIANT == "window" else 4
+    W = WINDOW if VARIANT in ("window", "block") else 4   # block: venster via WINDOW sinds 8 december (vraag C31), standaard 4
     rows = 0; allsims = {}
     for pi, (pname, (b, e)) in enumerate(PERIODS):
         for li, (river, village, lat, lon) in enumerate(locs, start=_a if LOC_RANGE else 0):
