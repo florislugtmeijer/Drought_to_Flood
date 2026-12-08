@@ -306,6 +306,33 @@ def _place_longest_first(fst, L, cand, isd, nsim, n, rng, depth=0):
     return pos, occ
 
 
+def _make_room(j, r, pos, occ, L, cand, bmask, rng):
+    """Plaatst blok j in keten r op een toegestane week van zijn eigen verzameling door
+    de blokken die daar liggen elk binnen hun eigen toegestane weken te verschuiven.
+    Probeert de kandidaatweken van j in willekeurige volgorde. Laat occ en pos alleen
+    veranderd achter als het lukt. Blok j staat bij aanroep niet in occ[r]."""
+    nF = pos.shape[1]; Lj = int(L[j])
+    for x in rng.permutation(cand[j]):
+        x = int(x)
+        lo_, hi_ = x, x + Lj
+        blockers = [k for k in range(nF) if k != j and pos[r, k] <= hi_ and pos[r, k] + L[k] >= lo_]
+        if len(blockers) > 3: continue
+        o = occ[r].copy()
+        for k in blockers: o[pos[r, k]:pos[r, k] + L[k] + 1] = False
+        o[x:x + Lj + 1] = True
+        new_pos = {}
+        for k in blockers:
+            c = np.concatenate([[0], np.cumsum(o)])
+            ck = cand[k]; feas = ck[c[ck + L[k] + 1] - c[ck] == 0]
+            if len(feas) == 0: break
+            y = int(feas[rng.integers(len(feas))]); o[y:y + L[k] + 1] = True; new_pos[k] = y
+        else:
+            occ[r] = o; pos[r, j] = x
+            for k, y in new_pos.items(): pos[r, k] = y
+            return True
+    return False
+
+
 def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, sweeps=MCMC_SWEEPS, init=None, note_extra="", groups=None):
     """Runblok-nul, exacte sampler (2 december 2026). Doelverdeling: uniform over alle
     configuraties van len(fst) blokken met de waargenomen runlengtes, elk blok met zijn
@@ -343,6 +370,7 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
     bmask = np.zeros((nF, PAD), bool)
     for j in range(nF): bmask[j, cand[j]] = True   # zonder groups gelijk aan cmask[lay[j]]
     rows = np.arange(nsim)[:, None]
+    n_room = 0; n_wide = 0
     n_obs = {"observed": nsim, "seq": 0, "mixed": nsim // 2}[init]
     pos = np.empty((nsim, nF), int); occ = np.zeros((nsim, PAD), bool)
     if n_obs:
@@ -360,9 +388,27 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
                 if not todo.any(): break
                 t = np.where(todo)[0]; x = cand[j][rng.integers(len(cand[j]), size=len(t))]
                 ok = ~occ[t[:, None], x[:, None] + idx].any(axis=1); cur[t[ok]] = x[ok]; todo[t[ok]] = False
-            else:
-                raise RuntimeError("mcmc: startblok buiten kandidaatverzameling niet te plaatsen")
-            occ[r0[:, None], cur[:, None] + idx] = True; pos[:n_obs, j] = cur
+            occ[r0[todo == False][:, None], cur[todo == False][:, None] + idx] = True; pos[r0[todo == False], j] = cur[todo == False]
+            if todo.any():
+                # 8 december 2026, besluit Floris (seizoensvariant, mild niveau): een blok
+                # dat in de laatste W weken start (eind december van het laatste jaar)
+                # vindt in de waargenomen opstelling soms geen vrije week in zijn maand.
+                # Stap 1: ruimte maken. Een ander blok schuift binnen zijn eigen
+                # toegestane weken op, zodat dit blok een plek in zijn maand krijgt. Dit
+                # verandert alleen het startpunt van de keten, niet de nulverdeling.
+                # Stap 2 (vangnet): lukt dat niet, dan krijgt dit ene blok de hele laag,
+                # zoals een blok zonder kandidaat in zijn maand (n_free). Geen blok valt af.
+                for r in np.where(todo)[0]:
+                    placed = _make_room(j, r, pos, occ, L, cand, bmask, rng)
+                    if placed: todo[r] = False; n_room += 1
+                if todo.any():
+                    c_wide = candC2 if isd[int(fst[j])] else candC1
+                    cand[j] = c_wide; bmask[j] = False; bmask[j, c_wide] = True; n_wide += 1
+                    for r in np.where(todo)[0]:
+                        c = np.concatenate([[0], np.cumsum(occ[r])])
+                        feas = c_wide[c[c_wide + L[j] + 1] - c[c_wide] == 0]
+                        if len(feas) == 0: raise RuntimeError("mcmc: startblok ook in de hele laag niet te plaatsen")
+                        x = int(feas[rng.integers(len(feas))]); occ[r, x:x + L[j] + 1] = True; pos[r, j] = x
     if n_obs < nsim:
         try:
             p2, o2 = _place_longest_first(fst, L, cand, isd, nsim - n_obs, n, rng)
@@ -402,7 +448,7 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
         sims[s_] = count(dend, srt[s_], W)
     split = float(sims[:n_obs].mean() - sims[n_obs:].mean()) if 0 < n_obs < nsim else float("nan")
     trace = " ".join(f"{k}:{v:.2f}" for k, v in checkpoints.items()) + f" {sweeps}:{sims.mean():.2f}"
-    info = (f"{n_free} blokken zonder maandkandidaat; " if n_free else "") + f"acceptatie {accepted / max(proposed, 1):.2f}, {sweeps} sweeps, start {init}" + (f", helften {split:+.2f}" if np.isfinite(split) else "") + (f", {note_extra}" if note_extra else "") + f"; spoor {trace}"
+    info = (f"{n_free} blokken zonder maandkandidaat; " if n_free else "") + (f"eindblok via ruimte maken geplaatst in {n_room} ketens; " if n_room else "") + (f"{n_wide} eindblok(ken) met de hele laag; " if n_wide else "") + f"acceptatie {accepted / max(proposed, 1):.2f}, {sweeps} sweeps, start {init}" + (f", helften {split:+.2f}" if np.isfinite(split) else "") + (f", {note_extra}" if note_extra else "") + f"; spoor {trace}"
     return float(np.mean(sims >= obs)), float(sims.mean()), info, split, sims
 
 
