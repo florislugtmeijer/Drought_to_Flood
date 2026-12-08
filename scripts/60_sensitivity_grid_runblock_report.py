@@ -124,14 +124,22 @@ def main():
                "no pooled significance test is reported.")
     open(f"{OUT}/caption_F1_en.md", "w").write(caption + "\n")
     lines = [caption.replace("Figure F1:", "Table F1:", 1).replace("Colour and upper number", "Ratio"
-             ).replace("Lower number", "p < 0.05"), "",
-             "| Flood threshold | SRI threshold | Period 1: ratio | Period 1: p < 0.05 | Period 2: ratio | Period 2: p < 0.05 |",
-             "|---|---|---|---|---|---|"]
+             ).replace("Lower number", "More (p < 0.05)").replace(
+             "no pooled significance test is reported.",
+             "no pooled significance test is reported. Fewer (p < 0.05): locations with fewer coincidences "
+             "than expected (one-sided test in the other direction). Events: median number of droughts and "
+             "of flood onsets per location in the period, which bounds the number of possible coincidences."),
+             "",
+             "| Flood threshold | SRI threshold | P1: ratio | P1: more (p < 0.05) | P1: fewer (p < 0.05) | P1: events (droughts / flood onsets) "
+             "| P2: ratio | P2: more (p < 0.05) | P2: fewer (p < 0.05) | P2: events (droughts / flood onsets) |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    ev = lambda r: f"{r.n_droughts_median:g} / {r.n_flood_starts_median:g}"
     for q in reversed(FQS):
         for s in THRS:
             a, b = cell(s, q, "first"), cell(s, q, "second")
             mark = " (" + LEVELS[(s, round(q, 4))] + ")" if (s, round(q, 4)) in LEVELS else ""
-            lines.append(f"| {fq(q)} | {s:g}{mark} | {a.ratio:.2f} | {a.n_sig}/{a.n_testable} | {b.ratio:.2f} | {b.n_sig}/{b.n_testable} |")
+            lines.append(f"| {fq(q)} | {s:g}{mark} | {a.ratio:.2f} | {a.n_sig}/{a.n_testable} | {a.n_low}/{a.n_testable} | {ev(a)} "
+                         f"| {b.ratio:.2f} | {b.n_sig}/{b.n_testable} | {b.n_low}/{b.n_testable} | {ev(b)} |")
     open(f"{OUT}/table_F1.md", "w").write("\n".join(lines) + "\n")
     with open(f"{OUT}/manifest.yaml", "w") as fh:
         fh.write(f"script: scripts/60_sensitivity_grid_runblock_report.py\npython: {platform.python_version()}\ninputs:\n")
