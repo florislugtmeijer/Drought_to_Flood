@@ -12,7 +12,8 @@ Per figuur één locatie en één droogtevariabele, periode 1 boven, periode 2 o
           over het floodquantiel q (horizontaal) en de droogtewaarde x (verticaal).
           De gestippelde lijnen markeren de milde en de zware drempel; daar wordt
           het rechterpaneel afgelezen
-  rechts  de milde en de zware curve met 95%-bootstrapband, de unconditionele
+  rechts  de milde curve (1 - F_Y) met gestippelde 95%-bootstrapgrenzen, de matige
+          en de zware curve met 95%-bootstrapband, de unconditionele
           curve, plus het floodniveau 0,6915
 
 Puntschatting en oppervlak komen uit fit_copula met dezelfde invoer en seed als
@@ -64,7 +65,12 @@ FIGURES = [  # nummer, rivier, locatie, variabele, Engelse plaatsnaam
 # Kleuren als in de ingediende versie (notebook cel 25): groen mild, rood zwaar,
 # oranje unconditioneel, oppervlak in viridis. Besluit Floris 27 oktober 2026.
 MINOR, MAJOR, UNCOND = "green", "red", "orange"
-MILD = "#2a78d6"   # R3 (besluit 11): de milde curve, 1 - F_Y, elke droogte; geen bootstrapband in transition_ci.csv
+MILD = "#2a78d6"   # R3 (besluit 11): de milde curve, 1 - F_Y, elke droogte
+# Band van de milde curve (8 december 2026): script 22 bootstrapt 1 - F_Y in elke
+# replicatie maar schrijft alleen marginal_part = (1 - F_Y) - unconditioneel weg. De
+# unconditionele curve wordt niet gebootstrapt, dus de percentielen van 1 - F_Y zijn
+# precies die van marginal_part plus de unconditionele curve. Gestippeld, geen vlak,
+# zodat drie banden niet over elkaar vallen.
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 
 
@@ -151,8 +157,12 @@ def main():
             # het oppervlak staat op een eigen raster van droogtewaarden; de rij die
             # het dichtst bij X[0] ligt hoort de milde curve te benaderen
             surf_dev = float(np.nanmax(np.abs(res["surface"][row] - res["conditional_minor"])))
+            # de milde band leunt op marginal_part + unconditioneel = 1 - F_Y; controle op de puntschatting
+            dev_mild = float(np.nanmax(np.abs(get("marginal_part", "point") + res["unconditional"]
+                                              - res["independence_reference"])))
             checks.append(f"fig{nr:02d} {river} {village} {pname} {pair}: "
-                          f"puntcurve vs bootstrap {dev:.1e}; oppervlakrij op x={vals[row]:.3f} "
+                          f"puntcurve vs bootstrap {dev:.1e}; milde curve via marginal_part {dev_mild:.1e}; "
+                          f"oppervlakrij op x={vals[row]:.3f} "
                           f"(X[0]={X[0]}) vs milde curve {surf_dev:.3f}")
 
             ax = axes[pi, 0]
@@ -174,6 +184,9 @@ def main():
             ax = axes[pi, 1]
             show_major = res["k_major"] >= K_MAJOR_MIN
             ax.plot(Y, res["independence_reference"], color=MILD, lw=1.4, label="Mild drought (any drought)")
+            for kind in ("lo", "hi"):
+                ax.plot(Y, get("marginal_part", kind) + res["unconditional"], color=MILD,
+                        lw=0.8, ls=(0, (3, 2)))
             for qty, col, lab in (("minor_resel", MINOR, "Moderate drought"),
                                   ("major_resel", MAJOR, "Severe drought")):
                 if qty == "major_resel" and not show_major:
