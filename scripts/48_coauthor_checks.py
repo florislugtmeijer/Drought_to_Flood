@@ -592,7 +592,8 @@ def one_test(dend, fst, isd, isf, n, W, rng, groups=None, runs=None):
     pA, eA = sim_pass(dend, candA, np.empty(0, int), len(fst), 0, NSIM, rng, obs, W)
     if runs is not None:
         if SAMPLER == "mcmc":
-            pC, eC, info, split, _ = sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
+            # 9 december: groups (SHIFT_SEASON) ook naar de runblok-sampler, voor de size van de maandnul
+            pC, eC, info, split, _ = sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n, groups=groups)
             return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), info.split(";")[0]]
         pC, eC, restarts, _ = sim_block(dend, fst, runs, isd, candC1, candC2, NSIM, rng, obs, W, n)
         return [obs, round(pA, 5), round(eA, 2), round(pC, 5), round(eC, 2), f"{restarts} herstarts" if restarts else "ok"]
