@@ -68,6 +68,7 @@ SHIFT_SEASON = os.environ.get("SHIFT_SEASON", "")
 SHIFT_NULL = os.environ.get("SHIFT_NULL", "")       # block: runblok-nul in de variant shift   # month of season: C' met seizoensstratificatie in de variant shift
 TAG = os.environ.get("TAG", "")
 REF = os.environ.get("REF", "period")   # common: drempels uit de volle 30 jaar (als variant common) in elke andere variant, 1 december
+FLOOD_REF = os.environ.get("FLOOD_REF", "")      # week: floodniveau per kalenderweek (Gringorten op het weekmaximum, als de SRI), vraag Floris 9 december
 SRI_METHOD = os.environ.get("SRI_METHOD", "gamma")   # np: niet-parametrische SRI (Gringorten per kalenderweek), robuustheidscheck 27 november
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
@@ -92,7 +93,7 @@ LOC_RANGE = os.environ.get("LOC_RANGE", "")          # "a:b": alleen locaties a 
 if LOC_RANGE:
     _a, _b = (int(x) for x in LOC_RANGE.split(":")); locs = locs[_a:_b]
 os.makedirs(OUT, exist_ok=True)
-tag = {"window": f"_w{WINDOW}", "block": (f"_w{WINDOW}" if WINDOW != 4 else "") + (f"_{BLOCK_SEASON}" if BLOCK_SEASON else ""), "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + TAG
+tag = {"window": f"_w{WINDOW}", "block": (f"_w{WINDOW}" if WINDOW != 4 else "") + (f"_{BLOCK_SEASON}" if BLOCK_SEASON else ""), "season": f"_{SEASON}", "shift": (f"_{SHIFT_SEASON}" if SHIFT_SEASON else "") + (f"_{SHIFT_NULL}" if SHIFT_NULL else "")}.get(VARIANT, "") + (f"_sri{ST:g}" if ST != 1.0 else "") + ("_fweek" if FLOOD_REF == "week" else "") + TAG
 tag += ("_common" if REF == "common" and VARIANT != "common" else "") + ("_np" if SRI_METHOD == "np" else "")
 tag += ("_pre" if STAT == "precursor" else "")
 tag += (f"_l{LOC_RANGE.replace(':', '-')}" if LOC_RANGE else "")
@@ -160,6 +161,10 @@ def chain(lat, lon, b, e, W):
     else:
         sri = sri_nonparametric(mean_) if SRI_METHOD == "np" else SRI_calculate(mean_)
         q = transform_to_quantiles(wmax, raw)
+        if FLOOD_REF == "week":
+            # 9 december: het weekmaximum gestandaardiseerd per kalenderweek (Gringorten), als
+            # kans; een flood is dan hoog voor de tijd van het jaar, zonder seizoensgang in de frequentie
+            q = q.copy(data=norm.cdf(sri_nonparametric(wmax).values))
     if VARIANT == "edge":
         ndays = raw["dis06"].resample(valid_time="1W").count().values
         full = np.where(ndays == 7)[0]
@@ -572,7 +577,7 @@ def main():
         np.savez_compressed(f"{OUT}/sims_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.npz", **allsims)
     with open(f"{OUT}/manifest_{VARIANT}{tag}{'_smoke' if LIMIT else ''}.yaml", "w") as fh:
         fh.write(f"script: scripts/48_coauthor_checks.py\nvariant: {VARIANT}\nparam: {tag or '-'}\nwindow: {W}\n"
-                 f"nsim: {NSIM}\nsampler: {SAMPLER if VARIANT == 'block' or SHIFT_NULL == 'block' else '-'}\nmcmc_sweeps: {MCMC_SWEEPS}\nmcmc_init: {MCMC_INIT}\nstatistic: {STAT}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nreference: {REF}\nrows: {rows}\n"
+                 f"nsim: {NSIM}\nsampler: {SAMPLER if VARIANT == 'block' or SHIFT_NULL == 'block' else '-'}\nmcmc_sweeps: {MCMC_SWEEPS}\nmcmc_init: {MCMC_INIT}\nstatistic: {STAT}\ndefinition: SRI < -{ST:g}, flood quantile {FQ:.4f}\nsri_method: {SRI_METHOD}\nflood_ref: {FLOOD_REF or 'all days'}\nreference: {REF}\nrows: {rows}\n"
                  f"run_minutes: {(time.time() - t0) / 60:.1f}\npython: {platform.python_version()}\n"
                  f"inputs:\n  {DATA}: {sha256(DATA)}\n")
     print("klaar:", OUTCSV, f"({(time.time() - t0) / 60:.1f} min)")
