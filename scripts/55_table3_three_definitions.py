@@ -28,6 +28,15 @@ EX = "" if os.environ.get("FLOODLEVEL", "exact") == "rounded" else "_exact"
 DEFS = (("mild", 0.5, "0.6915", f"{SRC}/block_sri0.5_mcmc{EX}.csv"),
         ("moderate", 1.0, "0.8413", f"{SRC}/block_mcmc.csv"),
         ("severe", 1.5, "0.9332", f"{SRC}/block_sri1.5_fq0.9332_mcmc{EX}.csv"))
+# Besluit Floris 10 december 2026 (A2): de maandgestratificeerde runblok-nul wordt de hoofdtoets
+# (size 3,9 tot 4,5%, script 62). NULL=month leest de seizoensruns van script 59.
+NULL = os.environ.get("NULL", "block")
+if NULL == "month":
+    _S = "results/2026-12-08_season_runblock"
+    DEFS = (("mild", 0.5, "0.6915", f"{_S}/block_month_sri0.5_mcmc.csv"),
+            ("moderate", 1.0, "0.8413", f"{_S}/block_month_mcmc.csv"),
+            ("severe", 1.5, "0.9332", f"{_S}/block_month_sri1.5_mcmc.csv"))
+NULL_TXT = "month-stratified run-block null" if NULL == "month" else "run-block null"
 OUT = os.environ.get("OUT", "results/2026-12-07_table3_three_definitions")
 ALPHA = 0.05
 PLACE = {"Turijn": "Turin", "Turon": "Toruń", "Warchau": "Warsaw", "Straatsburg": "Strasbourg",
@@ -84,7 +93,7 @@ def main():
     caption = ("Table 3: Monte Carlo p-values of the trigger coincidence test (droughts followed by a "
                "high-flow event within four weeks) per location and period, for the mild (SRI < −0.5, "
                "0.6915 discharge quantile), moderate (SRI < −1, 0.8413) and severe (SRI < −1.5, 0.9332) "
-               "definition. The p-value is the share of 5,000 simulations under the run-block null "
+               f"definition. The p-value is the share of 5,000 simulations under the {NULL_TXT} "
                "(Section 2.4.1) with at least the observed number of coincidences. Period 1: 1995–2009; "
                "period 2: 2010–2024. Locations are listed from upstream to downstream. Bold: p < 0.05. "
                "†: locations where the SRI detects very few droughts (Section 3.1); the test is not "

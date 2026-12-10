@@ -31,6 +31,12 @@ DEFS = [("SRI < −0.5", f"{R}/block_sri0.5_mcmc{EX}.csv"),
         ("SRI < −1.5", f"{R}/block_sri1.5_fq0.9332_mcmc{EX}.csv")]
 PERIODS = [("first", "Period 1 (1995–2009)"), ("second", "Period 2 (2010–2024)")]
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
+# Besluit Floris 10 december 2026 (A2): NULL=month gebruikt de maandgestratificeerde runblok-nul.
+if os.environ.get("NULL", "block") == "month":
+    _S = "results/2026-12-08_season_runblock"
+    DEFS = [("SRI < −0.5", f"{_S}/block_month_sri0.5_mcmc.csv"),
+            ("SRI < −1", f"{_S}/block_month_mcmc.csv"),
+            ("SRI < −1.5", f"{_S}/block_month_sri1.5_mcmc.csv")]
 OUT = os.environ.get("OUT", "results/2026-12-07_figure4_three_definitions")
 REGULATED = ("Krementsjoek", "Dnipro", "Cherson", "Vila Velha")
 EXTENT = (-10.5, 31.5, 36, 56.5); ALPHA = 0.05
