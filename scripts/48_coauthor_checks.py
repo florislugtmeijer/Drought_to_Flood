@@ -338,7 +338,7 @@ def _make_room(j, r, pos, occ, L, cand, bmask, rng):
     return False
 
 
-def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, sweeps=MCMC_SWEEPS, init=None, note_extra="", groups=None):
+def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, sweeps=MCMC_SWEEPS, init=None, note_extra="", groups=None, return_pos=False):
     """Runblok-nul, exacte sampler (2 december 2026). Doelverdeling: uniform over alle
     configuraties van len(fst) blokken met de waargenomen runlengtes, elk blok met zijn
     start in de toegestane weken van zijn laag (candC1 of candC2), zonder overlap.
@@ -420,7 +420,7 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
             pos[n_obs:] = p2; occ[n_obs:] = o2
         except RuntimeError:
             # te volle cel: alle ketens starten in de waargenomen configuratie
-            return sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, sweeps, init="observed", note_extra="start seq niet mogelijk", groups=groups)
+            return sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, sweeps, init="observed", note_extra="start seq niet mogelijk", groups=groups, return_pos=return_pos)
     accepted = 0; proposed = 0
     hi = dend + W
     def mean_k():
@@ -454,6 +454,8 @@ def sim_block_mcmc(dend, fst, runs, isd, candC1, candC2, nsim, rng, obs, W, n, s
     split = float(sims[:n_obs].mean() - sims[n_obs:].mean()) if 0 < n_obs < nsim else float("nan")
     trace = " ".join(f"{k}:{v:.2f}" for k, v in checkpoints.items()) + f" {sweeps}:{sims.mean():.2f}"
     info = (f"{n_free} blokken zonder maandkandidaat; " if n_free else "") + (f"eindblok via ruimte maken geplaatst in {n_room} ketens; " if n_room else "") + (f"{n_wide} eindblok(ken) met de hele laag; " if n_wide else "") + f"acceptatie {accepted / max(proposed, 1):.2f}, {sweeps} sweeps, start {init}" + (f", helften {split:+.2f}" if np.isfinite(split) else "") + (f", {note_extra}" if note_extra else "") + f"; spoor {trace}"
+    if return_pos:   # 12 december 2026: eindposities per blok erbij, voor scripts 68 en 69; standaard uit, uitvoer ongewijzigd
+        return float(np.mean(sims >= obs)), float(sims.mean()), info, split, sims, pos
     return float(np.mean(sims >= obs)), float(sims.mean()), info, split, sims
 
 
