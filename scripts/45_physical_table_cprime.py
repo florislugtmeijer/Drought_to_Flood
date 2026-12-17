@@ -40,6 +40,11 @@ OUT = os.environ.get("OUT", "results/2026-10-30_physical_table")
 ALPHA = 0.05
 THRESHOLD, FLOOD_Q = float(os.environ.get("THRESHOLD", 1.0)), float(os.environ.get("FLOOD_Q", 0.8413))
 FQ_TXT = f"{FLOOD_Q:.4f}".rstrip("0")
+# R3 (besluit 1 en 7c, december 2026): de nul heet nu run-block null en de events high-flow events;
+# de defaults geven de tekst van de R2-versie, zodat oude uitvoer reproduceerbaar blijft.
+NULL_TXT = os.environ.get("NULL_TXT", "stratified null")
+EVENT_TXT = os.environ.get("EVENT_TXT", "flood")
+TABLE = os.environ.get("TABLE", "Table 4")
 PLACE = {"Turijn": "Turin", "Turon": "Toruń", "Warchau": "Warsaw", "Straatsburg": "Strasbourg",
          "Krementsjoek": "Kremenchuk", "Rostov - Dov": "Rostov-on-Don", "St. Maurillle": "Saint-Maurille",
          "Pora Wesfalica": "Porta Westfalica", "Krapowice": "Krapkowice", "Scinawa": "Ścinawa",
@@ -83,20 +88,20 @@ def main():
             "transition_season_share", "pct_weeks_sri_below_minus1"]
     m[keep].to_csv(f"{OUT}/table4.csv", index=False)
 
-    caption = (f"Table 4: Drought-to-flood transitions per location in period 1 (a, 1995–2009) and period 2 "
+    caption = (f"{TABLE}: Drought-to-flood transitions per location in period 1 (a, 1995–2009) and period 2 "
                f"(b, 2010–2024), at SRI < −{THRESHOLD:g} and the {FQ_TXT} discharge quantile. Droughts: number of drought "
-               "events; duration: median duration in weeks; followed: share of droughts followed by a flood "
-               "within four weeks; expected: the same share expected under the stratified null (Section 2.4.1); "
-               "ratio: followed divided by expected; p: Monte Carlo p-value under the stratified null, bold "
+               "events; duration: median duration in weeks; followed: share of droughts followed by a " + EVENT_TXT + " "
+               "within four weeks; expected: the same share expected under the " + NULL_TXT + " (Section 2.4.1); "
+               "ratio: followed divided by expected; p: Monte Carlo p-value under the " + NULL_TXT + ", bold "
                "where p < 0.05; lag: median number of weeks between the end of the drought and the start of "
-               "the flood; season: season in which most transitions occur, with its share; SRI < −1: percentage "
+               "the " + EVENT_TXT + "; season: season in which most transitions occur, with its share; SRI < −1: percentage "
                "of weeks below SRI −1, which is 15.9% for a well-fitted index. †: locations where the SRI "
                "detects very few droughts; the test is not informative there.")
     open(f"{OUT}/caption_en.md", "w").write(caption + "\n")
     head = ("| River | Location | Site | Droughts | Duration (wk) | Followed | Expected | Ratio | p | Lag (wk) | Season | SRI < −1 (%) |\n"
             "|---|---|---|---|---|---|---|---|---|---|---|---|")
     for per, name in (("first", "table4a_period1"), ("second", "table4b_period2")):
-        lines = [caption.replace("Table 4:", f"Table 4{'a' if per == 'first' else 'b'}:", 1), "", head]
+        lines = [caption.replace(f"{TABLE}:", f"{TABLE}{'a' if per == 'first' else 'b'}:", 1), "", head]
         for _, r in m[m.period == per].iterrows():
             dag = "†" if r.regulated else ""
             season = f"{r.transition_season_dominant} ({r.transition_season_share:.2f})" if isinstance(r.transition_season_dominant, str) else "–"

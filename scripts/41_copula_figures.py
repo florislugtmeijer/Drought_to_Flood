@@ -12,7 +12,8 @@ Per figuur één locatie en één droogtevariabele, periode 1 boven, periode 2 o
           over het floodquantiel q (horizontaal) en de droogtewaarde x (verticaal).
           De gestippelde lijnen markeren de milde en de zware drempel; daar wordt
           het rechterpaneel afgelezen
-  rechts  de milde en de zware curve met 95%-bootstrapband, de unconditionele
+  rechts  de milde, de matige en de zware curve met 95%-bootstrapband (de milde
+          curve is 1 - F_Y), de unconditionele
           curve, plus het floodniveau 0,6915
 
 Puntschatting en oppervlak komen uit fit_copula met dezelfde invoer en seed als
@@ -43,12 +44,14 @@ from dtf.copula import fit_copula, flood_peak_after_drought, mean_severity_per_w
 
 DATA = "data/efas_v5_dis06_48_locations_1995_2024.nc"
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
-BOOT = "results/2026-09-02_copula_bootstrap/transition_ci.csv"
-OUT = "results/2026-10-22_copula_figures"
+BOOT = os.environ.get("BOOT", "results/2026-09-02_copula_bootstrap/transition_ci.csv")
+OUT = os.environ.get("OUT", "results/2026-10-22_copula_figures")
+TESTS = os.environ.get("TESTS", "")   # dependence_tests.csv van script 25: tau en aantal significante toetsen in de paneltitel (besluit 8d)
+TOETSEN = ["tau_p", "hoeffd_p", "aic_perm_p", "cp_q6915_p"]
 THRESHOLD, DT, SEED, N_POINT = 0.5, 4, 42, 100000
 Y = np.linspace(0, 1, 101)
 Q_TEXT = 0.6915
-PAIRS = {"drought_peak": [1, 2], "mean_drought_severity": [0.5, 1]}
+from dtf.classes import PAIRS, CLASSES, K_MAJOR_MIN   # klassegrenzen en minimum major-klasse (C45)
 PERIODS = {"first": (0, 5479), "second": (5480, 10958)}
 LABEL_PERIOD = {"first": "Period 1 (1995-2009)", "second": "Period 2 (2010-2024)"}
 LABEL_PAIR = {"drought_peak": "drought peak", "mean_drought_severity": "mean severity"}
@@ -62,7 +65,28 @@ FIGURES = [  # nummer, rivier, locatie, variabele, Engelse plaatsnaam
 # Kleuren als in de ingediende versie (notebook cel 25): groen mild, rood zwaar,
 # oranje unconditioneel, oppervlak in viridis. Besluit Floris 27 oktober 2026.
 MINOR, MAJOR, UNCOND = "green", "red", "orange"
+MILD = "#2a78d6"   # R3 (besluit 11): de milde curve, 1 - F_Y, elke droogte
+# Band van de milde curve (8 december 2026): script 22 bootstrapt 1 - F_Y in elke
+# replicatie maar schrijft alleen marginal_part = (1 - F_Y) - unconditioneel weg. De
+# unconditionele curve wordt niet gebootstrapt, dus de percentielen van 1 - F_Y zijn
+# precies die van marginal_part plus de unconditionele curve. Vlak zoals de andere
+# twee banden (besluit Floris 8 december 2026, variant A).
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+
+
+
+_TESTS = None
+def test_label(river, village, pname, pair):
+    """'; tau = +0.12, 3 of 4 tests' uit de afhankelijkheidstoetsen, leeg zonder TESTS."""
+    global _TESTS
+    if not TESTS: return ""
+    if _TESTS is None:
+        import pandas as pd
+        _TESTS = pd.read_csv(TESTS)
+    t = _TESTS[(_TESTS.river == river) & (_TESTS.village == village) & (_TESTS.period == pname) & (_TESTS.pair == pair)]
+    if t.empty: return ""
+    r = t.iloc[0]
+    return f"; \u03c4 = {r.tau:+.2f}, {int((r[TOETSEN] < 0.05).sum())} of 4 tests"
 
 
 def inputs(data, lat, lon, b, e):
@@ -133,14 +157,18 @@ def main():
             # het oppervlak staat op een eigen raster van droogtewaarden; de rij die
             # het dichtst bij X[0] ligt hoort de milde curve te benaderen
             surf_dev = float(np.nanmax(np.abs(res["surface"][row] - res["conditional_minor"])))
+            # de milde band leunt op marginal_part + unconditioneel = 1 - F_Y; controle op de puntschatting
+            dev_mild = float(np.nanmax(np.abs(get("marginal_part", "point") + res["unconditional"]
+                                              - res["independence_reference"])))
             checks.append(f"fig{nr:02d} {river} {village} {pname} {pair}: "
-                          f"puntcurve vs bootstrap {dev:.1e}; oppervlakrij op x={vals[row]:.3f} "
+                          f"puntcurve vs bootstrap {dev:.1e}; milde curve via marginal_part {dev_mild:.1e}; "
+                          f"oppervlakrij op x={vals[row]:.3f} "
                           f"(X[0]={X[0]}) vs milde curve {surf_dev:.3f}")
 
             ax = axes[pi, 0]
             pm = ax.pcolormesh(Y, vals, res["surface"], shading="auto", cmap="viridis",
                                vmin=0, vmax=1, rasterized=True)
-            for x0, col, lab in ((X[0], "white", "minor"), (X[1], "red", "major")):
+            for x0, col, lab in ((X[0], "white", "moderate"), (X[1], "red", "severe"))[:2 if res["k_major"] >= K_MAJOR_MIN else 1]:
                 if vals.min() <= x0 <= vals.max():
                     ax.axhline(x0, color=col, lw=1.0, ls=(0, (4, 2)))
                     ax.text(1.0, x0, f" {lab}", color=INK2, va="center", ha="left", fontsize=7,
@@ -148,14 +176,21 @@ def main():
             ax.set_xlim(0, 1)
             ax.set_xlabel("Flood quantile q")
             ax.set_ylabel(f"Prior {LABEL_PAIR[pair]} x")
-            cb = fig.colorbar(pm, ax=ax, fraction=0.05, pad=0.16)
+            cb = fig.colorbar(pm, ax=ax, fraction=0.05, pad=0.27)
             cb.set_label("P(peak > q | drought ≥ x)", fontsize=7)
             cb.outline.set_linewidth(0.4)
             cb.ax.tick_params(labelsize=7, width=0.4)
 
             ax = axes[pi, 1]
-            for qty, col, lab in (("minor_resel", MINOR, "Minor drought"),
-                                  ("major_resel", MAJOR, "Major drought")):
+            show_major = res["k_major"] >= K_MAJOR_MIN
+            ax.plot(Y, res["independence_reference"], color=MILD, lw=1.4, label="Mild drought (any drought)")
+            ax.fill_between(Y, get("marginal_part", "lo") + res["unconditional"],
+                            get("marginal_part", "hi") + res["unconditional"],
+                            color=MILD, alpha=0.18, lw=0)
+            for qty, col, lab in (("minor_resel", MINOR, "Moderate drought"),
+                                  ("major_resel", MAJOR, "Severe drought")):
+                if qty == "major_resel" and not show_major:
+                    continue   # C45: te weinig zware droogtes, de curve zou extrapolatie zijn
                 lo, hi = get(qty, "lo"), get(qty, "hi")
                 ax.fill_between(Y, lo, hi, color=col, alpha=0.18, lw=0)
                 ax.plot(Y, res["conditional_minor" if qty == "minor_resel" else "conditional_major"],
@@ -172,11 +207,14 @@ def main():
                     a.spines[s].set_visible(False)
             axes[pi, 0].set_title(f"({'ac'[pi]})  {LABEL_PERIOD[pname]}", loc="left", fontsize=8)
             axes[pi, 1].set_title(f"({'bd'[pi]})  {res['n_events']} droughts, "
-                                  f"{res['k_major']} major", loc="left", fontsize=8)
+                                  f"{res['k_major']} severe"
+                                  + ("" if res["k_major"] >= K_MAJOR_MIN else f" (fewer than {K_MAJOR_MIN}, curve not shown)")
+                                  + test_label(river, village, pname, pair),
+                                  loc="left", fontsize=8)
             if pi == 0:
                 handles, labels = axes[pi, 1].get_legend_handles_labels()
                 fig.legend(handles, labels, frameon=False, fontsize=7, loc="lower center",
-                           ncol=5, handlelength=2.2, bbox_to_anchor=(0.5, -0.02))
+                           ncol=3, handlelength=2.2, bbox_to_anchor=(0.5, -0.06))
         fig.suptitle(f"{river}, {place}: {LABEL_PAIR[pair]}", x=0.02, ha="left",
                      fontsize=9, color=INK)
         for ext, kw in (("png", {"dpi": 300}), ("pdf", {})):

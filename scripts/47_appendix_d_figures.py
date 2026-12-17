@@ -11,7 +11,15 @@ een kop met rivier, plaats en positie. Volgorde: rivieren alfabetisch, per
 rivier stroomopwaarts naar stroomafwaarts.
 
 Zelfde cijfers als script 41 en appendix E: puntschatting uit fit_copula met
-dezelfde seeds als script 22, banden uit results/2026-09-02_copula_bootstrap/.
+dezelfde seeds als script 22, banden uit de bootstrap (BOOT).
+
+R3 (10 december 2026, besluit 11): drie niveaus zoals script 41. De milde curve is
+1 - F_Y (elke droogte) met band uit marginal_part + unconditioneel; moderate en severe
+uit dtf.classes; de severe-curve alleen bij minstens K_MAJOR_MIN zware droogtes (C45);
+tau en het aantal significante toetsen in de paneltitel als TESTS is gezet (besluit 8d).
+  BOOT=results/2026-12-03_copula_r3/bootstrap/transition_ci.csv \
+  TESTS=results/2026-12-03_copula_r3/dependence_tests/dependence_tests.csv \
+  OUT=results/2026-12-10_appendix_d uv run --frozen python scripts/47_appendix_d_figures.py
 Cellen zonder bootstrap (minder dan 15 droogtes) krijgen curves zonder band,
 met die melding in de paneltitel. De copula-kant staat op SRI -0,5 (besluit
 Floris 30 oktober).
@@ -35,13 +43,15 @@ from dtf.copula import fit_copula, flood_peak_after_drought, mean_severity_per_w
 
 DATA = "data/efas_v5_dis06_48_locations_1995_2024.nc"
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
-BOOT = "results/2026-09-02_copula_bootstrap/transition_ci.csv"
+BOOT = os.environ.get("BOOT", "results/2026-09-02_copula_bootstrap/transition_ci.csv")
+TESTS = os.environ.get("TESTS", "")
+TOETSEN = ["tau_p", "hoeffd_p", "aic_perm_p", "cp_q6915_p"]
 OUT = os.environ.get("OUT", "results/2026-11-02_appendix_d")
 LIMIT = int(os.environ.get("LIMIT", 0))  # alleen de eerste n pagina's, voor een proefdraai
 THRESHOLD, DT, SEED, N_POINT = 0.5, 4, 42, 100000
 Y = np.linspace(0, 1, 101)
 Q_TEXT = 0.6915
-PAIRS = {"drought_peak": [1, 2], "mean_drought_severity": [0.5, 1]}
+from dtf.classes import PAIRS, K_MAJOR_MIN
 PERIODS = {"first": (0, 5479), "second": (5480, 10958)}
 LABEL_PERIOD = {"first": "Period 1 (1995-2009)", "second": "Period 2 (2010-2024)"}
 LABEL_PAIR = {"drought_peak": "Drought peak", "mean_drought_severity": "Mean severity"}
@@ -52,6 +62,21 @@ PLACE = {"Turijn": "Turin", "Turon": "Toruń", "Warchau": "Warsaw", "Straatsburg
          "Kostrzyn nad Odra": "Kostrzyn nad Odrą", "Vila Velha de Rodao": "Vila Velha de Ródão",
          "Cermede / Castelmassa": "Castelmassa", "Montelimar": "Montélimar"}
 MINOR, MAJOR, UNCOND = "green", "red", "orange"
+MILD = "#2a78d6"
+_TESTS = None
+
+
+def test_label(river, village, pname, pair):
+    global _TESTS
+    if not TESTS:
+        return ""
+    if _TESTS is None:
+        _TESTS = pd.read_csv(TESTS)
+    t = _TESTS[(_TESTS.river == river) & (_TESTS.village == village) & (_TESTS.period == pname) & (_TESTS.pair == pair)]
+    if t.empty:
+        return ""
+    r = t.iloc[0]
+    return f"; \u03c4 = {r.tau:+.2f}, {int((r[TOETSEN] < 0.05).sum())} of 4 tests"
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 
 
@@ -97,7 +122,9 @@ def draw_pair(fig, axes, cache, pair, river, village, boot, ycols, seeds, li, lo
         if has_band:
             dev = max(np.nanmax(np.abs(get("minor_resel", "point") - res["conditional_minor"])),
                       np.nanmax(np.abs(get("major_resel", "point") - res["conditional_major"])))
-            checks.append(f"{river} {village} {pname} {pair}: puntcurve vs bootstrap {dev:.1e}")
+            dev_mild = float(np.nanmax(np.abs(get("marginal_part", "point") + res["unconditional"]
+                                              - res["independence_reference"])))
+            checks.append(f"{river} {village} {pname} {pair}: puntcurve vs bootstrap {dev:.1e}; milde curve {dev_mild:.1e}")
         else:
             checks.append(f"{river} {village} {pname} {pair}: geen bootstrap ({len(d1)} droogtes)")
         vals = res["surface_drought_values"]
@@ -105,7 +132,8 @@ def draw_pair(fig, axes, cache, pair, river, village, boot, ycols, seeds, li, lo
         ax = axes[pi, 0]
         pm = ax.pcolormesh(Y, vals, res["surface"], shading="auto", cmap="viridis",
                            vmin=0, vmax=1, rasterized=True)
-        for x0, col, lab in ((X[0], "white", "minor"), (X[1], "red", "major")):
+        show_major = res["k_major"] >= K_MAJOR_MIN
+        for x0, col, lab in ((X[0], "white", "moderate"), (X[1], "red", "severe"))[:2 if show_major else 1]:
             if vals.min() <= x0 <= vals.max():
                 ax.axhline(x0, color=col, lw=1.0, ls=(0, (4, 2)))
                 ax.text(1.0, x0, f" {lab}", color=INK2, va="center", ha="left", fontsize=7,
@@ -113,14 +141,20 @@ def draw_pair(fig, axes, cache, pair, river, village, boot, ycols, seeds, li, lo
         ax.set_xlim(0, 1)
         ax.set_xlabel("Flood quantile q")
         ax.set_ylabel(f"Prior {LABEL_PAIR[pair].lower()} x")
-        cb = fig.colorbar(pm, ax=ax, fraction=0.05, pad=0.16)
+        cb = fig.colorbar(pm, ax=ax, fraction=0.05, pad=0.24)
         cb.set_label("P(peak > q | drought ≥ x)", fontsize=7)
         cb.outline.set_linewidth(0.4)
         cb.ax.tick_params(labelsize=7, width=0.4)
 
         ax = axes[pi, 1]
-        for qty, key, col, lab in (("minor_resel", "conditional_minor", MINOR, "Minor drought"),
-                                   ("major_resel", "conditional_major", MAJOR, "Major drought")):
+        ax.plot(Y, res["independence_reference"], color=MILD, lw=1.4, label="Mild drought (any drought)")
+        if has_band:
+            ax.fill_between(Y, get("marginal_part", "lo") + res["unconditional"],
+                            get("marginal_part", "hi") + res["unconditional"], color=MILD, alpha=0.18, lw=0)
+        for qty, key, col, lab in (("minor_resel", "conditional_minor", MINOR, "Moderate drought"),
+                                   ("major_resel", "conditional_major", MAJOR, "Severe drought")):
+            if qty == "major_resel" and not show_major:
+                continue   # C45: te weinig zware droogtes
             if has_band:
                 ax.fill_between(Y, get(qty, "lo"), get(qty, "hi"), color=col, alpha=0.18, lw=0)
             curve = res[key]
@@ -137,8 +171,9 @@ def draw_pair(fig, axes, cache, pair, river, village, boot, ycols, seeds, li, lo
                 a.spines[s].set_visible(False)
         axes[pi, 0].set_title(f"{LABEL_PERIOD[pname]}", loc="left", fontsize=8)
         extra = "" if has_band else ", no bootstrap"
-        axes[pi, 1].set_title(f"{res['n_events']} droughts, {res['k_major']} major{extra}",
-                              loc="left", fontsize=8)
+        few = "" if show_major else f" (<{K_MAJOR_MIN}, not shown)"
+        axes[pi, 1].set_title(f"{res['n_events']} droughts, {res['k_major']} severe{few}{extra}"
+                              + test_label(river, village, pname, pair), loc="left", fontsize=7.5)
     return axes[0, 1].get_legend_handles_labels()
 
 
@@ -175,11 +210,11 @@ def main():
             sf.subplots_adjust(left=0.09, right=0.95, top=0.83, bottom=0.14)
         # Vaste legenda, ook als een periode geen milde of zware droogte heeft.
         from matplotlib.lines import Line2D
-        proxies = [Line2D([], [], color=MINOR, lw=1.4), Line2D([], [], color=MAJOR, lw=1.4),
+        proxies = [Line2D([], [], color=MILD, lw=1.4), Line2D([], [], color=MINOR, lw=1.4), Line2D([], [], color=MAJOR, lw=1.4),
                    Line2D([], [], color=UNCOND, lw=1.4), Line2D([], [], color="#b9b8b3", lw=0.8)]
-        fig.legend(proxies, ["Minor drought (95% bootstrap band)", "Major drought (95% bootstrap band)",
-                             "Unconditional", f"Flood threshold, q = {Q_TEXT}"],
-                   frameon=False, fontsize=8, loc="lower center", ncol=4,
+        fig.legend(proxies, ["Mild drought (any drought; 95% bootstrap band)", "Moderate drought (95% bootstrap band)",
+                             "Severe drought (95% bootstrap band)", "Unconditional", f"Flood threshold, q = {Q_TEXT}"],
+                   frameon=False, fontsize=8, loc="lower center", ncol=5,
                    handlelength=2.2, bbox_to_anchor=(0.5, 0.01))
         fig.suptitle(f"{river} — {place} ({RLOC[rloc]})   ·   Appendix D, page {page} of {len(order)}",
                      x=0.02, ha="left", fontsize=15, fontweight="bold", color=INK, y=0.985)

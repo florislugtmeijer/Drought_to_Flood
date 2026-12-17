@@ -42,8 +42,8 @@ from vinecopulas.bivariate import fit as cop_fit, neg_likelihood, copulas
 
 DATA = "data/efas_v5_dis06_48_locations_1995_2024.nc"
 NB = "notebooks/drought_to_flood_europe_r1_published.ipynb"
-BOOT = "results/2026-09-02_copula_bootstrap/transition_ci.csv"
-OUT = "results/2026-10-22_copula_family_and_flood_level"
+BOOT = os.environ.get("BOOT", "results/2026-09-02_copula_bootstrap/transition_ci.csv")
+OUT = os.environ.get("OUT", "results/2026-10-22_copula_family_and_flood_level")
 THRESHOLD, DT, SEED = 0.5, 4, 42
 N_POINT = 100000
 Q_TEXT = 0.6915
@@ -51,7 +51,7 @@ GRID = np.linspace(0, 1, 101)
 Y = np.sort(np.append(GRID, Q_TEXT))
 I_TEXT = int(np.where(Y == Q_TEXT)[0][0])
 ON_GRID = np.array([i for i in range(len(Y)) if i != I_TEXT])
-PAIRS = {"drought_peak": [1, 2], "mean_drought_severity": [0.5, 1]}
+from dtf.classes import PAIRS, CLASSES   # klassegrenzen, COPULA_CLASSES=r2 voor de oude
 PERIODS = {"first": (0, 5479), "second": (5480, 10958)}
 WORKERS = max(1, mp.cpu_count() - 2)
 
@@ -185,7 +185,7 @@ def main():
                 f"python: {platform.python_version()}\n"
                 f"inputs:\n  {DATA}: {sha256(DATA)}\n  {BOOT}: {sha256(BOOT)}\n"
                 f"seed_scheme: \"numpy.random.SeedSequence({SEED}).spawn(96), als script 22\"\n"
-                f"n_draw: {N_POINT}\nflood_level: {Q_TEXT}\n")
+                f"n_draw: {N_POINT}\nflood_level: {Q_TEXT}\nclasses: {CLASSES} {PAIRS}\n")
     print(f"klaar, grootste afwijking met de bootstrap {worst:.2e}", flush=True)
 
 
