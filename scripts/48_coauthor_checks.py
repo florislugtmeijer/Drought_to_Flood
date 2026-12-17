@@ -73,7 +73,7 @@ DROUGHT_REF = os.environ.get("DROUGHT_REF", "")  # all: droogte absoluut, weekge
 SRI_METHOD = os.environ.get("SRI_METHOD", "gamma")   # np: niet-parametrische SRI (Gringorten per kalenderweek), robuustheidscheck 27 november
 NSIM = int(os.environ.get("NSIM", 2000 if VARIANT == "shift" else 10000))
 LIMIT = int(os.environ.get("LIMIT", 0))
-STAT = os.environ.get("STAT", "trigger")          # trigger: droogtes gevolgd door een floodstart binnen W weken (hoofdtoets); precursor: floodstarts voorafgegaan door een droogte-einde binnen W weken (vraag Paolo, W38)
+STAT = os.environ.get("STAT", "trigger")          # trigger: droogtes gevolgd door een floodstart binnen W weken (hoofdtoets); precursor: floodstarts voorafgegaan door een droogte-einde binnen W weken (vraag co-auteur, W38)
 LOCS = os.environ.get("LOCS", "")                 # komma-gescheiden deelnamen van locaties, voor gerichte tests
 BLOCK_SEASON = os.environ.get("BLOCK_SEASON", "")   # month of season: runblok-nul met seizoensstratificatie (8 december, vraag C32)
 SAMPLER = os.environ.get("SAMPLER", "mcmc")       # runblok-nul: mcmc (uniform over geldige configuraties) of seq (sequentieel met herstart)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Vraag C31 (Suncica): coïncidentievenster 1, 2, 3 en 6 weken onder de runblok-nul,
+# Vraag C31 (co-auteur): coïncidentievenster 1, 2, 3 en 6 weken onder de runblok-nul,
 # op de drie niveaus (mild, moderate, severe), 12 cellen. Zelfde instellingen als de
 # productierun (mcmc, 1200 sweeps, 5000 simulaties, exact floodniveau). Cellen met een
 # bestaand manifest worden overgeslagen, dus het script kan hervat worden.

@@ -1,4 +1,4 @@
-"""U4, vraag C44 van Suncica: is de droogte-naar-flood-koppeling veranderd tussen de periodes?
+"""U4, vraag C44 van een co-auteur: is de droogte-naar-flood-koppeling veranderd tussen de periodes?
 
 De tekst zegt nu alleen dat het aantal significante locaties gelijk is. Dit
 script toetst het verschil per locatie en gepoold, op de hoofddefinitie

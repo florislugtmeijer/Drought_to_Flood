@@ -1,5 +1,5 @@
 #!/bin/sh
-# Vraag C32 (Suncica): runblok-nul met maandstratificatie (elk blok blijft in de
+# Vraag C32 (co-auteur): runblok-nul met maandstratificatie (elk blok blijft in de
 # kalendermaand van zijn waargenomen start), drie niveaus, venster 4 weken.
 # Zelfde instellingen als de productierun. Hervatbaar op manifest.
 # Gebruik: sh scripts/59_run_season_block.sh [parallel, standaard 1]

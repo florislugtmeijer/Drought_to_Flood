@@ -1,6 +1,6 @@
 """Meetreeksen naast de EFAS-reanalyse: Po, Ebro, Taag en Maas (16 december 2026).
 
-Vraag Suncica (C56) en Reviewer 4 (R4-02): kloppen de droogte-flood-overgangen ook in
+Vraag van een co-auteur (C56) en Reviewer 4 (R4-02): kloppen de droogte-flood-overgangen ook in
 gemeten afvoer? Floris, 16 december: Po, Ebro en twee andere kanshebbers (Taag, Maas).
 
 Stap 1 (dit script): de daggemiddelde afvoer van zeven meetstations naast de zeven

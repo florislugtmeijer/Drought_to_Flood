@@ -19,7 +19,7 @@ PAIRS_R3 = {"drought_peak": [1, 1.5], "mean_drought_severity": [0.35, 0.65]}
 CLASSES = os.environ.get("COPULA_CLASSES", "r3")
 PAIRS = {"r2": PAIRS_R2, "r3": PAIRS_R3}[CLASSES]
 
-# C45 (Suncica), besluit 2 december 2026: de major-curve en de major-cijfers worden
+# C45 (co-auteur), besluit 2 december 2026: de major-curve en de major-cijfers worden
 # alleen getoond als de klasse minstens zoveel droogtes telt. Daaronder is de curve
 # extrapolatie van het copulamodel. COPULA_K_MIN=0 tekent alles, zoals in R1 en R2.
 K_MAJOR_MIN = int(os.environ.get("COPULA_K_MIN", 5))
